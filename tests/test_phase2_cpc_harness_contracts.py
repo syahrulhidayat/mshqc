@@ -159,16 +159,16 @@ def test_windows_heavy_benchmark_and_colab_editable_refresh_contracts() -> None:
 
 
 def _load_laplace_solver_namespace():
-    """Muat _solve_laplace_nnls dan build_laplace_quadrature tanpa memerlukan ekstensi C++ terkompilasi."""
+    """Muat solver Laplace dari lt_sos_omp2.py tanpa memerlukan ekstensi C++ terkompilasi."""
     import numpy as np
     from scipy.optimize import lsq_linear, nnls
     from typing import Optional, Tuple
 
     src = (ROOT / "python/mshqc/methods/lt_sos_omp2.py").read_text(encoding="utf-8")
     tree = ast.parse(src)
-    wanted = {"_solve_laplace_nnls", "build_laplace_quadrature"}
+    wanted = {"_laplace_rel_err", "_solve_laplace_nnls", "build_laplace_quadrature"}
     sub_body = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in wanted]
-    assert len(sub_body) == 2, "Fungsi _solve_laplace_nnls dan build_laplace_quadrature wajib ada"
+    assert len(sub_body) == 3, "Fungsi _laplace_rel_err, _solve_laplace_nnls, build_laplace_quadrature wajib ada"
     mod_ast = ast.Module(body=sub_body, type_ignores=[])
     ns = {
         "np": np,
@@ -196,8 +196,10 @@ def test_laplace_quadrature_stability_and_nnls_fallback() -> None:
     ]
     for d_min, d_max, tol_val, tol_der in regimes:
         w, t = build_q(d_min, d_max)
-        assert 1 <= w.size <= 35
+        assert 1 <= w.size <= 35, f"Jumlah titik kuadratur terlalu besar: {w.size} untuk [{d_min}, {d_max}]"
+        assert np.all(np.isfinite(w)) and np.all(np.isfinite(t))
         assert np.all(w > 0.0) and np.all(t > 0.0)
+        assert float(np.max(w / t)) < 15.0, f"Bobot log-measure alpha=w/t terlalu besar: {float(np.max(w / t)):.2e}"
         x_eval = np.geomspace(d_min, d_max, 120)
         E = np.exp(-np.outer(x_eval, t))
         err_val = float(np.max(np.abs(x_eval * (E @ w) - 1.0)))
@@ -211,6 +213,7 @@ def test_laplace_quadrature_stability_and_nnls_fallback() -> None:
     ns["nnls"] = _boom_nnls
     w_bvls, t_bvls = build_q(0.45, 11.5)
     assert 1 <= w_bvls.size <= 35
+    assert float(np.max(w_bvls / t_bvls)) < 15.0
     x_eval = np.geomspace(0.45, 11.5, 120)
     err_bvls = float(np.max(np.abs(x_eval * (np.exp(-np.outer(x_eval, t_bvls)) @ w_bvls) - 1.0)))
     assert err_bvls < 1.0e-7
@@ -226,3 +229,7 @@ def test_laplace_quadrature_stability_and_nnls_fallback() -> None:
     assert np.all(w_trf > 0.0) and np.all(t_trf > 0.0)
     err_trf = float(np.max(np.abs(x_eval * (np.exp(-np.outer(x_eval, t_trf)) @ w_trf) - 1.0)))
     assert err_trf < 1.0e-5
+
+    tr_src = (ROOT / "python/mshqc/methods/tr_soscf.py").read_text(encoding="utf-8")
+    assert "Gradien orbital RHF mengandung NaN/Inf" in tr_src
+    assert "Gradien orbital UHF mengandung NaN/Inf" in tr_src

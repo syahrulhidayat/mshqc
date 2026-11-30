@@ -29,6 +29,8 @@ def solve_tr_soscf_rhf(
 ) -> np.ndarray:
     """Preconditioned Steihaug-Toint CG untuk langkah rotasi orbital RHF memakai MO-DF Hessian."""
     nv, no = w_vo.shape
+    if not np.all(np.isfinite(w_vo)):
+        raise FloatingPointError("Gradien orbital RHF mengandung NaN/Inf sebelum langkah TR-SOSCF.")
     grad_norm = float(np.linalg.norm(w_vo))
     if grad_norm == 0.0:
         return np.zeros_like(w_vo)
@@ -95,6 +97,8 @@ def solve_tr_soscf_uhf(
     """Preconditioned Steihaug-Toint CG terkopel (alpha + beta) untuk langkah TR-SOSCF UHF."""
     va, na = w_vo_a.shape
     vb, nb = w_vo_b.shape
+    if not (np.all(np.isfinite(w_vo_a)) and np.all(np.isfinite(w_vo_b))):
+        raise FloatingPointError("Gradien orbital UHF mengandung NaN/Inf sebelum langkah TR-SOSCF.")
     grad_norm = float(np.sqrt(np.sum(w_vo_a ** 2) + np.sum(w_vo_b ** 2)))
     if grad_norm == 0.0:
         return np.zeros_like(w_vo_a), np.zeros_like(w_vo_b)

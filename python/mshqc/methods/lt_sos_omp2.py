@@ -16,77 +16,112 @@ from .kappa_omp2 import _assemble_subspace_1rdm
 from .omp_hybrid import HybridOMPResult, optimize_orbitals_rhf, optimize_orbitals_uhf
 
 
+def _laplace_rel_err(
+    A_val: np.ndarray,
+    A_der: np.ndarray,
+    der_w: float,
+    alpha: np.ndarray,
+) -> Tuple[float, float]:
+    if alpha.size != A_val.shape[1] or not np.all(np.isfinite(alpha)):
+        return float("inf"), float("inf")
+    if np.any(alpha < -1.0e-12):
+        return float("inf"), float("inf")
+    a_pos = np.maximum(alpha, 0.0)
+    err_val = float(np.max(np.abs(A_val @ a_pos - 1.0)))
+    err_der = float(np.max(np.abs((A_der @ a_pos) / der_w - 1.0)))
+    return err_val, err_der
+
+
 def _solve_laplace_nnls(
     A: np.ndarray,
     b: np.ndarray,
+    n_val: int,
+    der_w: float,
 ) -> Tuple[np.ndarray, np.ndarray]:
-    """Selesaikan min_{w>=0} ||A w - b||_2 dengan equilibrasi kolom + fallback lsq_linear."""
-    col_norm = np.linalg.norm(A, axis=0)
-    max_norm = float(np.max(col_norm)) if col_norm.size else 0.0
-    if max_norm <= 0.0:
+    """Selesaikan min_{alpha>=0} ||A alpha - b||_2 dalam parameterisasi log-measure u=ln(t) yang ter-equilibrasi alami."""
+    n_col = int(A.shape[1])
+    if n_col == 0:
         return np.zeros(0, dtype=np.float64), np.zeros(0, dtype=np.int64)
 
-    active_idx = np.flatnonzero(col_norm > 1.0e-15 * max_norm)
-    s = col_norm[active_idx]
-    A_scaled = A[:, active_idx] / s[None, :]
-    n_act = int(active_idx.size)
-    max_iter = max(2000, 20 * n_act)
+    A_val = A[:n_val, :]
+    A_der = A[n_val:, :]
+    max_iter = max(2000, 20 * n_col)
+    best_alpha: Optional[np.ndarray] = None
+    best_score = float("inf")
+    best_err_val = float("inf")
 
-    w_scaled: Optional[np.ndarray] = None
+    def _consider(cand: Optional[np.ndarray]) -> None:
+        nonlocal best_alpha, best_score, best_err_val
+        if cand is None or cand.size != n_col or not np.all(np.isfinite(cand)):
+            return
+        a_pos = np.maximum(np.asarray(cand, dtype=np.float64), 0.0)
+        err_val, err_der = _laplace_rel_err(A_val, A_der, der_w, a_pos)
+        score = max(err_val, 0.1 * err_der)
+        if score < best_score:
+            best_alpha = a_pos
+            best_score = score
+            best_err_val = err_val
+
     try:
-        w_try, _ = nnls(A_scaled, b, maxiter=max_iter)
-        if np.all(np.isfinite(w_try)):
-            w_scaled = w_try
+        a_nnls, _ = nnls(A, b, maxiter=max_iter)
+        _consider(a_nnls)
     except RuntimeError:
-        w_scaled = None
+        pass
 
-    if w_scaled is None:
+    if best_score > 1.0e-5:
         try:
             res_bvls = lsq_linear(
-                A_scaled,
+                A,
                 b,
                 bounds=(0.0, np.inf),
                 method="bvls",
                 tol=1.0e-12,
                 max_iter=max_iter,
             )
-            if res_bvls.success and np.all(np.isfinite(res_bvls.x)):
-                w_scaled = np.maximum(np.asarray(res_bvls.x, dtype=np.float64), 0.0)
+            _consider(res_bvls.x)
         except Exception:
-            w_scaled = None
+            pass
 
-    if w_scaled is None:
-        res_trf = lsq_linear(
-            A_scaled,
-            b,
-            bounds=(0.0, np.inf),
-            method="trf",
-            tol=1.0e-12,
-            max_iter=max_iter,
+    if best_score > 1.0e-5:
+        try:
+            res_trf = lsq_linear(
+                A,
+                b,
+                bounds=(0.0, np.inf),
+                method="trf",
+                tol=1.0e-12,
+                max_iter=max_iter,
+            )
+            a_trf = np.maximum(np.asarray(res_trf.x, dtype=np.float64), 0.0)
+            a_trf_max = float(np.max(a_trf)) if a_trf.size else 0.0
+            sup = a_trf > 1.0e-8 * a_trf_max if a_trf_max > 0.0 else np.zeros(n_col, dtype=bool)
+            if np.any(sup):
+                try:
+                    a_refit, _ = nnls(
+                        A[:, sup],
+                        b,
+                        maxiter=max(1000, 20 * int(np.count_nonzero(sup))),
+                    )
+                    a_full = np.zeros(n_col, dtype=np.float64)
+                    a_full[sup] = np.maximum(a_refit, 0.0)
+                    _consider(a_full)
+                except RuntimeError:
+                    _consider(np.where(sup, a_trf, 0.0))
+            _consider(a_trf)
+        except Exception:
+            pass
+
+    if best_alpha is None or not np.isfinite(best_err_val) or best_err_val > 1.0e-3:
+        raise RuntimeError(
+            f"build_laplace_quadrature gagal konvergen (rel_err_val={best_err_val:.3e}, score={best_score:.3e})."
         )
-        w_trf = np.maximum(np.asarray(res_trf.x, dtype=np.float64), 0.0)
-        w_trf_max = float(np.max(w_trf)) if w_trf.size else 0.0
-        sup = w_trf > 1.0e-9 * w_trf_max if w_trf_max > 0.0 else np.zeros_like(w_trf, dtype=bool)
-        if np.any(sup):
-            try:
-                w_refit, _ = nnls(
-                    A_scaled[:, sup],
-                    b,
-                    maxiter=max(1000, 20 * int(np.count_nonzero(sup))),
-                )
-                w_scaled = np.zeros_like(w_trf)
-                w_scaled[sup] = w_refit
-            except RuntimeError:
-                w_scaled = np.where(sup, w_trf, 0.0)
-        else:
-            w_scaled = w_trf
 
-    w_max = float(np.max(w_scaled)) if w_scaled.size else 0.0
-    if w_max <= 0.0:
-        return np.zeros(0, dtype=np.float64), np.zeros(0, dtype=np.int64)
+    a_max = float(np.max(best_alpha))
+    if a_max <= 0.0:
+        raise RuntimeError("build_laplace_quadrature menghasilkan bobot nol.")
 
-    keep = w_scaled > 1.0e-14 * w_max
-    return w_scaled[keep] / s[keep], active_idx[keep]
+    keep = best_alpha > 1.0e-10 * a_max
+    return best_alpha[keep], np.flatnonzero(keep)
 
 
 def build_laplace_quadrature(
@@ -94,28 +129,32 @@ def build_laplace_quadrature(
     delta_max: float,
     n_grid: int = 220,
 ) -> Tuple[np.ndarray, np.ndarray]:
-    """Bangun kuadratur Laplace positif sparse (weights, nodes) untuk 1/x dan 1/x^2 sekaligus."""
+    """Bangun kuadratur Laplace positif sparse (weights, nodes) untuk 1/x dan 1/x^2 via log-measure w_j = t_j * alpha_j."""
     d_min = max(float(delta_min), 1.0e-6)
     d_max = max(float(delta_max), d_min * 1.05)
     R = d_max / d_min
 
-    x = np.geomspace(0.90, 1.10 * R, max(160, int(n_grid)))
-    t_cand = np.geomspace(1.0e-3 / R, 36.0, max(180, int(n_grid)))
+    n_x = max(160, int(n_grid))
+    n_t = min(160, max(120, int(n_grid)))
+    x = np.geomspace(0.92, 1.08 * R, n_x)
+    t_cand = np.geomspace(2.0e-4 / R, 24.0, n_t)
 
-    E = np.exp(-np.outer(x, t_cand))
-    A_val = x[:, None] * E
+    Z = np.outer(x, t_cand)
+    E = np.exp(-Z)
+    A_val = Z * E
     b_val = np.ones_like(x)
 
     der_w = 0.25
-    A_der = der_w * (x[:, None] ** 2) * (t_cand[None, :] * E)
+    A_der = der_w * (Z * Z) * E
     b_der = np.full_like(x, der_w)
 
     A = np.vstack((A_val, A_der))
     b = np.concatenate((b_val, b_der))
-    w_act, idx_act = _solve_laplace_nnls(A, b)
+    alpha_act, idx_act = _solve_laplace_nnls(A, b, x.size, der_w)
 
-    weights = w_act / d_min
-    nodes = t_cand[idx_act] / d_min
+    t_act = t_cand[idx_act]
+    weights = (t_act * alpha_act) / d_min
+    nodes = t_act / d_min
     return np.ascontiguousarray(weights, dtype=np.float64), np.ascontiguousarray(nodes, dtype=np.float64)
 
 
@@ -201,7 +240,7 @@ def _lt_sos_omp2_rhf_callback(c_os: float = 1.3, cache: Optional[AdaptiveLaplace
         if no == 0 or nv == 0 or n_aux == 0:
             return 0.0, 0.0, np.zeros((no, no)), np.zeros((nv, nv)), np.zeros((nv, no))
 
-        d_ov = np.ascontiguousarray((eps_v[None, :] - eps_o[:, None]).reshape(-1), dtype=np.float64)
+        d_ov = np.ascontiguousarray(np.maximum((eps_v[None, :] - eps_o[:, None]).reshape(-1), 1.0e-5), dtype=np.float64)
         weights, nodes = q_cache.get(2.0 * float(np.min(d_ov)), 2.0 * float(np.max(d_ov)))
 
         e_corr, X_conn, X_deriv = K.eval_lt_sos_intermediates_rhf_df(
@@ -228,8 +267,8 @@ def _lt_sos_omp2_uhf_callback(c_os: float = 1.3, cache: Optional[AdaptiveLaplace
                 np.zeros((va, na)), np.zeros((vb, nb)),
             )
 
-        da = np.ascontiguousarray((eps_va[None, :] - eps_oa[:, None]).reshape(-1), dtype=np.float64)
-        db = np.ascontiguousarray((eps_vb[None, :] - eps_ob[:, None]).reshape(-1), dtype=np.float64)
+        da = np.ascontiguousarray(np.maximum((eps_va[None, :] - eps_oa[:, None]).reshape(-1), 1.0e-5), dtype=np.float64)
+        db = np.ascontiguousarray(np.maximum((eps_vb[None, :] - eps_ob[:, None]).reshape(-1), 1.0e-5), dtype=np.float64)
         weights, nodes = q_cache.get(
             float(np.min(da)) + float(np.min(db)),
             float(np.max(da)) + float(np.max(db)),
