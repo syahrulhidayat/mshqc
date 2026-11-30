@@ -366,7 +366,8 @@ def _worker_psi4_case(case_id: str, mol_key: str, basis: str, freeze_core: bool,
 
 
 def _worker_pyscf_case(case_id: str, mol_key: str, basis: str, freeze_core: bool) -> dict:
-    from pyscf import gto, mp, scf
+    from pyscf import gto, scf
+    from pyscf.mp import dfmp2
 
     rss_baseline = _current_rss_mb()
     mol = gto.M(
@@ -389,7 +390,7 @@ def _worker_pyscf_case(case_id: str, mol_key: str, basis: str, freeze_core: bool
     t_rhf = time.perf_counter() - t0
 
     t0 = time.perf_counter()
-    mymp = mp.DFMP2(mf, frozen=nf)
+    mymp = dfmp2.DFMP2(mf, frozen=(nf if nf > 0 else None))
     e_corr, _ = mymp.kernel()
     e_mp2 = e_rhf + float(e_corr)
     t_mp2 = time.perf_counter() - t0

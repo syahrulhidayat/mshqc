@@ -45,3 +45,10 @@ def test_scaling_h2h_uses_all_electron_and_surfaces_worker_stderr() -> None:
     )
     with pytest.raises(RuntimeError, match="WORKER STDERR"):
         mod._spawn_worker(["--mode", "mode-yang-tidak-valid"])
+
+
+def test_pyscf_worker_uses_dfmp2_submodule() -> None:
+    src = (ROOT / "repro_cpc/run_phase2_scaling.py").read_text(encoding="utf-8")
+    assert "from pyscf.mp import dfmp2" in src
+    assert "dfmp2.DFMP2(" in src
+    assert "mp.DFMP2(" not in src
