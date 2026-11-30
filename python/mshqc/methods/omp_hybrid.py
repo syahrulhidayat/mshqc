@@ -512,7 +512,9 @@ def optimize_orbitals_rhf(
     nf = max(0, min(int(n_frozen), int(n_occ)))
     irrep_ids = label_mo_irrep_indices(C, salc_blocks) if salc_blocks is not None else None
     e_prev = 0.0
+    w_prev = float("inf")
     trust_radius = 0.25
+    step_scale = 1.0
 
     for it in range(max_iter):
         C_occ_all = np.ascontiguousarray(C[:, :n_occ])
@@ -572,8 +574,16 @@ def optimize_orbitals_rhf(
             )
 
         trust_radius = _update_trust_radius(trust_radius, it, e_tot, e_prev)
+        if it > 0 and w_rms > 1.05 * w_prev:
+            step_scale = max(0.10, 0.5 * step_scale)
+            trust_radius = max(0.01, 0.5 * trust_radius)
+        elif it > 0:
+            step_scale = min(1.0, 1.25 * step_scale)
+        w_prev = w_rms
         e_prev = e_tot
         kappa = solve_tr_soscf_rhf(w_vo, eps_o, eps_v, B_oo, B_ov, B_vv, trust_radius=trust_radius)
+        if step_scale < 1.0:
+            kappa = step_scale * kappa
         if irrep_ids is not None:
             C = rotate_orbitals_salc(C, kappa, n_occ, nf, irrep_ids)
         else:
@@ -626,7 +636,9 @@ def optimize_orbitals_uhf(
     irr_b = label_mo_irrep_indices(Cb, salc_blocks) if salc_blocks is not None else None
     n_params = max(1, (nbf - na) * (na - nf_a) + (nbf - nb) * (nb - nf_b))
     e_prev = 0.0
+    w_prev = float("inf")
     trust_radius = 0.25
+    step_scale = 1.0
 
     for it in range(max_iter):
         Ca_all = np.ascontiguousarray(Ca[:, :na])
@@ -707,12 +719,20 @@ def optimize_orbitals_uhf(
             )
 
         trust_radius = _update_trust_radius(trust_radius, it, e_tot, e_prev)
+        if it > 0 and w_rms > 1.05 * w_prev:
+            step_scale = max(0.10, 0.5 * step_scale)
+            trust_radius = max(0.01, 0.5 * trust_radius)
+        elif it > 0:
+            step_scale = min(1.0, 1.25 * step_scale)
+        w_prev = w_rms
         e_prev = e_tot
         ka, kb = solve_tr_soscf_uhf(
             wa_vo, wb_vo, eps_oa, eps_va, eps_ob, eps_vb,
             B_oo_a, B_ov_a, B_vv_a, B_oo_b, B_ov_b, B_vv_b,
             trust_radius=trust_radius,
         )
+        if step_scale < 1.0:
+            ka, kb = step_scale * ka, step_scale * kb
         if irr_a is not None:
             Ca = rotate_orbitals_salc(Ca, ka, na, nf_a, irr_a)
         else:

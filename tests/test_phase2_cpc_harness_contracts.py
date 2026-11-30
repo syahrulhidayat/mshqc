@@ -113,3 +113,12 @@ def test_gpu_kaggle_manual_only_and_colab_a100_notebook_valid() -> None:
     joined = "\n".join("".join(c.get("source", [])) for c in nb["cells"])
     assert "mshqc_sync" in joined and "gpu_results" in joined
     assert "--mode', 'cpc_scaling'" in joined
+
+
+def test_oh_fragment_bs_guess_and_omp_step_damping_contracts() -> None:
+    phys_src = (ROOT / "repro_cpc/run_phase2_physics_cases.py").read_text(encoding="utf-8")
+    assert "K.build_jk_3c_uhf(B, Ca_occ, Cb_occ, nbf)" in phys_src
+    assert "mol_o = mshqc.Molecule(0, 3)" in phys_src
+
+    omp_src = (ROOT / "python/mshqc/methods/omp_hybrid.py").read_text(encoding="utf-8")
+    assert "step_scale = max(0.10, 0.5 * step_scale)" in omp_src

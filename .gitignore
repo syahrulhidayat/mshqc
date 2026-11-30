@@ -75,3 +75,4 @@ inject_fix_*.py
 *.tsanfix.bak
 inject_phase2_*.py
 *.phase2.bak
+python/mshqc/basis

@@ -101,52 +101,90 @@ def run_h2o_symmetric_stretch() -> List[dict]:
 
 
 def _run_uhf_lowest_state(calc) -> Any:
-    """Jalankan UHF standar (SAD) dan uji broken-symmetry berbasis polarisasi-spin atomik (O alpha / H beta); pilih energi terendah."""
+    """Jalankan UHF standar (SAD) dan uji tebakan fragmen atomik netral terpolarisasi-spin O(3P)+H(2S); pilih energi terendah."""
     scf_std = calc.run_scf()
-    if calc.n_beta <= 0 or calc.molecule.n_atoms() < 2:
+    if calc.n_beta <= 0 or calc.molecule.n_atoms() != 2:
         return scf_std
     try:
         from scipy.linalg import eigh
+        from mshqc import kernels as K
 
         H = calc._get_h_core()
         S = calc._get_s_ovlp()
         B = calc._get_ao_3index_factor(None)
         v_nn = float(calc.molecule.nuclear_repulsion_energy())
+        nbf = int(calc.basis.n_basis_functions())
         na, nb = int(calc.n_alpha), int(calc.n_beta)
 
         evals_s, evecs_s = eigh(0.5 * (S + S.T))
         keep = evals_s > 1.0e-8
         X = (evecs_s[:, keep] * (1.0 / np.sqrt(evals_s[keep]))[None, :]) @ evecs_s[:, keep].T
 
-        atom1_bf: List[int] = []
+        bf_by_atom: List[List[int]] = [[], []]
         off = 0
         for sh_i in range(int(calc.basis.n_shells())):
             sh = calc.basis.shell(sh_i)
             nf = int(sh.n_functions())
-            if int(sh.center) == 1:
-                atom1_bf.extend(range(off, off + nf))
+            c_idx = int(sh.center)
+            if c_idx in (0, 1):
+                bf_by_atom[c_idx].extend(range(off, off + nf))
             off += nf
 
-        best = scf_std
-        for shift in (0.35, -0.35):
-            Ha = H.copy()
-            Hb = H.copy()
-            for idx in atom1_bf:
-                Ha[idx, idx] += shift
-                Hb[idx, idx] -= shift
-            _, Ca_orth = eigh(0.5 * (X.T @ Ha @ X + (X.T @ Ha @ X).T))
-            _, Cb_orth = eigh(0.5 * (X.T @ Hb @ X + (X.T @ Hb @ X).T))
-            Ca0 = np.ascontiguousarray(X @ Ca_orth)
-            Cb0 = np.ascontiguousarray(X @ Cb_orth)
-            scf_bs = M.run_df_uhf(
-                H, S, v_nn, B, na, nb,
-                energy_tol=1e-10, density_tol=1e-10, max_iter=200,
-                C_init_a=Ca0, C_init_b=Cb0,
-            )
-            if scf_bs.converged and scf_bs.energy_total < best.energy_total - 1.0e-6:
-                best = scf_bs
-        return best
-    except Exception:
+        # Bangun orbital atom netral terisolasi: O(3P: 5a, 3b) + H(2S: 0a, 1b)
+        mol_o = mshqc.Molecule(0, 3)
+        mol_o.add_atom("O", 0.0, 0.0, 0.0, units="angstrom")
+        scf_o = mshqc.MSHQCCalculator(
+            mol_o, basis_name=calc.basis_name, eri_method="df", reference="uhf", threshold=1e-9
+        ).run_scf()
+
+        mol_h = mshqc.Molecule(0, 2)
+        mol_h.add_atom("H", 0.0, 0.0, 0.0, units="angstrom")
+        scf_h = mshqc.MSHQCCalculator(
+            mol_h, basis_name=calc.basis_name, eri_method="df", reference="uhf", threshold=1e-9
+        ).run_scf()
+
+        o_bf, h_bf = bf_by_atom[0], bf_by_atom[1]
+        if len(o_bf) != scf_o.C_alpha.shape[0] or len(h_bf) != scf_h.C_alpha.shape[0]:
+            raise RuntimeError("Dimensi basis fragmen atomik tidak cocok dengan molekul OH.")
+
+        def _orthonorm_occ(C_occ: np.ndarray) -> np.ndarray:
+            M_ov = C_occ.T @ S @ C_occ
+            ev, U = eigh(0.5 * (M_ov + M_ov.T))
+            inv_sq = 1.0 / np.sqrt(np.maximum(ev, 1.0e-12))
+            return np.ascontiguousarray(C_occ @ ((U * inv_sq[None, :]) @ U.T))
+
+        # Konfigurasi antiferromagnetik (O: 5a/3b, H: 0a/1b) -> netral O(3P) + H(2S), Ms = +1/2
+        Ca_occ = np.zeros((nbf, na), dtype=np.float64)
+        Ca_occ[np.ix_(o_bf, range(na))] = scf_o.C_alpha[:, :na]
+
+        Cb_occ = np.zeros((nbf, nb), dtype=np.float64)
+        Cb_occ[np.ix_(o_bf, range(nb - 1))] = scf_o.C_beta[:, : nb - 1]
+        Cb_occ[np.ix_(h_bf, [nb - 1])] = scf_h.C_alpha[:, :1]
+
+        Ca_occ = _orthonorm_occ(Ca_occ)
+        Cb_occ = _orthonorm_occ(Cb_occ)
+
+        # 1x screened Fock build (memuat tolakan Coulomb J atomik agar O 2p sejajar H 1s)
+        J0, Ka0, Kb0 = K.build_jk_3c_uhf(B, Ca_occ, Cb_occ, nbf)
+        Fa0 = H + J0 - Ka0
+        Fb0 = H + J0 - Kb0
+        Fpa = X.T @ Fa0 @ X
+        Fpb = X.T @ Fb0 @ X
+        _, Ca_orth = eigh(0.5 * (Fpa + Fpa.T))
+        _, Cb_orth = eigh(0.5 * (Fpb + Fpb.T))
+        Ca0 = np.ascontiguousarray(X @ Ca_orth)
+        Cb0 = np.ascontiguousarray(X @ Cb_orth)
+
+        scf_bs = M.run_df_uhf(
+            H, S, v_nn, B, na, nb,
+            energy_tol=1e-10, density_tol=1e-10, max_iter=200,
+            C_init_a=Ca0, C_init_b=Cb0,
+        )
+        if scf_bs.converged and scf_bs.energy_total < scf_std.energy_total - 1.0e-6:
+            return scf_bs
+        return scf_std
+    except Exception as exc:
+        print(f"[WARN] Broken-symmetry fragment guess gagal ({exc}); fallback ke SAD standar.", flush=True)
         return scf_std
 
 
