@@ -112,7 +112,7 @@ def test_gpu_kaggle_manual_only_and_colab_a100_notebook_valid() -> None:
     assert nb["metadata"]["colab"]["gpuType"] == "A100"
     joined = "\n".join("".join(c.get("source", [])) for c in nb["cells"])
     assert "mshqc_gpu_results" in joined
-    assert "mshqc_sync/gpu_results" not in joined
+    assert "mshqc_sync" not in joined
     assert "--mode', 'cpc_scaling'" in joined
 
 
