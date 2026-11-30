@@ -7,6 +7,7 @@ harness Fase 2 CPC tidak lagi menyembunyikan stderr atau salah membaca <S^2>.
 
 from __future__ import annotations
 
+import ast
 import importlib.util
 import sys
 from pathlib import Path
@@ -52,3 +53,23 @@ def test_pyscf_worker_uses_dfmp2_submodule() -> None:
     assert "from pyscf.mp import dfmp2" in src
     assert "dfmp2.DFMP2(" in src
     assert "mp.DFMP2(" not in src
+
+
+def test_mol_gradient_forwards_freeze_core_and_tolerances() -> None:
+    src = (ROOT / "python/mshqc/__init__.py").read_text(encoding="utf-8")
+    tree = ast.parse(src)
+    fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_mol_gradient")
+    arg_names = [a.arg for a in fn.args.args]
+    for req in ("freeze_core", "n_frozen", "threshold", "orb_grad_tol"):
+        assert req in arg_names, f"_mol_gradient harus menerima argumen {req}"
+
+
+def test_phase2_polish_contracts() -> None:
+    phys_src = (ROOT / "repro_cpc/run_phase2_physics_cases.py").read_text(encoding="utf-8")
+    assert "def run_equilibrium_spin_contamination_radicals(" in phys_src
+    assert "def _run_uhf_lowest_state(" in phys_src
+
+    scale_src = (ROOT / "repro_cpc/run_phase2_scaling.py").read_text(encoding="utf-8")
+    assert "homologous_dz_scaling_exponents" in scale_src
+    assert "isolated_zero_t2_memory" in scale_src
+    assert '"pyscf_comparison": pyscf_rows' in scale_src

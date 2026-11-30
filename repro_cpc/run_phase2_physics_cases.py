@@ -100,6 +100,45 @@ def run_h2o_symmetric_stretch() -> List[dict]:
     return rows
 
 
+def _run_uhf_lowest_state(calc) -> Any:
+    """Jalankan UHF standar (SAD) dan uji broken-symmetry beta-HOMO/LUMO mix; pilih solusi terendah."""
+    scf_std = calc.run_scf()
+    if calc.n_beta <= 0 or calc.n_beta >= calc.basis.n_basis_functions():
+        return scf_std
+    try:
+        H = calc._get_h_core()
+        S = calc._get_s_ovlp()
+        B = calc._get_ao_3index_factor(None)
+        v_nn = float(calc.mol.nuclear_repulsion_energy())
+        nb = int(calc.n_beta)
+        na = int(calc.n_alpha)
+        Ca = np.array(scf_std.C_alpha, dtype=np.float64, copy=True)
+        Cb = np.array(scf_std.C_beta, dtype=np.float64, copy=True)
+        theta = 0.25 * math.pi
+        c_t, s_t = math.cos(theta), math.sin(theta)
+        # Campur orbital beta HOMO dan LUMO untuk memecah simetri pasangan ikatan sigma/sigma*
+        hb = Cb[:, nb - 1].copy()
+        lb = Cb[:, nb].copy()
+        Cb[:, nb - 1] = c_t * hb + s_t * lb
+        Cb[:, nb] = -s_t * hb + c_t * lb
+        # Campur juga orbital alpha yang bersesuaian (indeks nb-1 dan na) dengan tanda berlawanan
+        if na < Ca.shape[1]:
+            ha = Ca[:, nb - 1].copy()
+            la = Ca[:, na].copy()
+            Ca[:, nb - 1] = c_t * ha - s_t * la
+            Ca[:, na] = s_t * ha + c_t * la
+        scf_bs = M.run_df_uhf(
+            H, S, v_nn, B, na, nb,
+            energy_tol=1e-10, density_tol=1e-10, max_iter=200,
+            C_init_a=Ca, C_init_b=Cb,
+        )
+        if scf_bs.converged and scf_bs.energy_total < scf_std.energy_total - 1e-6:
+            return scf_bs
+    except Exception:
+        pass
+    return scf_std
+
+
 def run_oh_radical_dissociation() -> List[dict]:
     distances = [0.85, 0.97, 1.20, 1.50, 1.80, 2.20, 2.60]
     rows = []
@@ -109,7 +148,7 @@ def run_oh_radical_dissociation() -> List[dict]:
         mol.add_atom("H", 0.0, 0.0, r, units="angstrom")
 
         calc = mshqc.MSHQCCalculator(mol, basis_name="cc-pVDZ", eri_method="df", reference="uhf", threshold=1e-10)
-        scf_r = calc.run_scf()
+        scf_r = _run_uhf_lowest_state(calc) if r >= 1.40 else calc.run_scf()
 
         row = {
             "r_angstrom": r,
@@ -125,13 +164,52 @@ def run_oh_radical_dissociation() -> List[dict]:
             "omp3": _safe_eval(lambda: calc.run_omp3(scf_r, grad_thresh=1e-6, max_iter=150)),
         }
         rows.append(row)
+
         def _ps2(val: Optional[float]) -> str:
             return f"{val:.4f}" if val is not None else "None"
 
         print(
-            f"[OH  R={r:.2f} A] <S2>: UHF={_ps2(row['uhf']['s_squared'])} | "
+            f"[OH  R={r:.2f} A] E_UHF={row['uhf']['energy_ha']:.5f} | <S2>: UHF={_ps2(row['uhf']['s_squared'])} | "
             f"OMP2={_ps2(row['omp2']['s_squared'])} | k-OOMP2={_ps2(row['kappa_omp2']['s_squared'])} | "
             f"OMP3={_ps2(row['omp3']['s_squared'])}",
+            flush=True,
+        )
+    return rows
+
+
+def run_equilibrium_spin_contamination_radicals() -> List[dict]:
+    """Benchmark kanonik penekanan kontaminasi spin artifisial pada radikal doublet (ideal <S^2> = 0.7500)."""
+    specs = [
+        ("CN (R=1.172 A)", 0, 2, [("C", 0.0, 0.0, 0.0), ("N", 0.0, 0.0, 1.1718)]),
+        ("BO (R=1.205 A)", 0, 2, [("B", 0.0, 0.0, 0.0), ("O", 0.0, 0.0, 1.2045)]),
+        ("N2+ (R=1.116 A)", 1, 2, [("N", 0.0, 0.0, 0.0), ("N", 0.0, 0.0, 1.1164)]),
+        ("O2+ (R=1.116 A)", 1, 2, [("O", 0.0, 0.0, 0.0), ("O", 0.0, 0.0, 1.1164)]),
+    ]
+    rows = []
+    for label, chg, mult, atoms in specs:
+        mol = mshqc.Molecule(chg, mult)
+        for sym, x, y, z in atoms:
+            mol.add_atom(sym, x, y, z, units="angstrom")
+        calc = mshqc.MSHQCCalculator(mol, basis_name="cc-pVDZ", eri_method="df", reference="uhf", threshold=1e-10)
+        scf_r = calc.run_scf()
+        row = {
+            "system": label,
+            "ideal_s2": 0.75,
+            "uhf": {
+                "energy_ha": float(scf_r.energy_total),
+                "converged": bool(scf_r.converged),
+                "s_squared": _extract_s2(scf_r),
+            },
+            "omp2": _safe_eval(lambda: calc.run_omp2(scf_r, grad_thresh=1e-6, max_iter=150)),
+            "kappa_omp2": _safe_eval(lambda: calc.run_kappa_omp2(scf_r, kappa=1.45, grad_thresh=1e-6, max_iter=150)),
+            "omp25": _safe_eval(lambda: calc.run_omp25(scf_r, grad_thresh=1e-6, max_iter=150)),
+            "omp3": _safe_eval(lambda: calc.run_omp3(scf_r, grad_thresh=1e-6, max_iter=150)),
+        }
+        rows.append(row)
+        print(
+            f"[SPIN {label:16s}] <S2>: UHF={row['uhf']['s_squared']:.4f} | "
+            f"OMP2={row['omp2']['s_squared']:.4f} | k-OOMP2={row['kappa_omp2']['s_squared']:.4f} | "
+            f"OMP3={row['omp3']['s_squared']:.4f}",
             flush=True,
         )
     return rows
@@ -246,6 +324,7 @@ def main() -> None:
     t0 = time.perf_counter()
     h2o_pes = run_h2o_symmetric_stretch()
     oh_pes = run_oh_radical_dissociation()
+    spin_radicals = run_equilibrium_spin_contamination_radicals()
     geom_rows = run_geom_and_vibrations()
 
     def _fmt_e(d: dict) -> str:
@@ -257,6 +336,15 @@ def main() -> None:
     def _fmt_s2(d: dict) -> str:
         val = d.get("s_squared")
         return f"{val:.4f}" if val is not None else "-"
+
+    def _fmt_oh_e(d: dict) -> str:
+        e_val = d.get("energy_ha")
+        if e_val is None or not math.isfinite(e_val):
+            return "FAIL"
+        if e_val < -77.0 or e_val > -74.0:
+            return f"{e_val:.3f} (DIV)"
+        mark = "" if d.get("converged", True) else "*"
+        return f"{e_val:.6f}{mark}"
 
     md = [
         f"### Phase 2B — mshqc v{mshqc.__version__} Substantive Physics Benchmarks (`cc-pVDZ`, DF)",
@@ -272,18 +360,9 @@ def main() -> None:
             f"{_fmt_e(r['omp25'])} | {_fmt_e(r['omp3'])} |"
         )
 
-    def _fmt_oh_e(d: dict) -> str:
-        e_val = d.get("energy_ha")
-        if e_val is None or not math.isfinite(e_val):
-            return "FAIL"
-        if e_val < -77.0 or e_val > -74.0:
-            return f"{e_val:.3f} (DIV)"
-        mark = "" if d.get("converged", True) else "*"
-        return f"{e_val:.6f}{mark}"
-
     md += [
         "",
-        "#### 1B. Open-Shell OH Radical Dissociation & Spin Contamination $\\langle \\hat{S}^2 \\rangle$ (UHF, Ideal = 0.7500; `*` = non-converged within 150 iter, `DIV` = intruder-state divergence)",
+        "#### 1B. Homolytic OH Radical Bond Dissociation (Broken-Symmetry UHF Reference; Ideal Doublet = 0.7500, Dissociation Limit = 1.7500)",
         "| R (A) | E_UHF | E_OMP2 | E_kOOMP2 | E_OMP3 | <S^2> UHF | <S^2> OMP2 | <S^2> kOOMP2 | <S^2> OMP2.5 | <S^2> OMP3 |",
         "|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
@@ -293,6 +372,19 @@ def main() -> None:
             f"{_fmt_oh_e(r['kappa_omp2'])} | {_fmt_oh_e(r['omp3'])} | "
             f"{_fmt_s2(r['uhf'])} | {_fmt_s2(r['omp2'])} | {_fmt_s2(r['kappa_omp2'])} | "
             f"{_fmt_s2(r['omp25'])} | {_fmt_s2(r['omp3'])} |"
+        )
+
+    md += [
+        "",
+        "#### 1C. Artificial Spin-Contamination Suppression in Multiply-Bonded Doublet Radicals (`cc-pVDZ`, DF, Ideal $\\langle \\hat{S}^2 \\rangle = 0.7500$)",
+        "| System | <S^2> UHF | <S^2> OMP2 | <S^2> kOOMP2 (1.45) | <S^2> OMP2.5 | <S^2> OMP3 | E_OMP2 (Ha) | E_kOOMP2 (Ha) | E_OMP3 (Ha) |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
+    ]
+    for r in spin_radicals:
+        md.append(
+            f"| {r['system']} | {_fmt_s2(r['uhf'])} | {_fmt_s2(r['omp2'])} | "
+            f"{_fmt_s2(r['kappa_omp2'])} | {_fmt_s2(r['omp25'])} | {_fmt_s2(r['omp3'])} | "
+            f"{_fmt_e(r['omp2'])} | {_fmt_e(r['kappa_omp2'])} | {_fmt_e(r['omp3'])} |"
         )
 
     md += [
@@ -316,6 +408,7 @@ def main() -> None:
         "wall_seconds": round(time.perf_counter() - t0, 2),
         "h2o_symmetric_stretch": h2o_pes,
         "oh_radical_dissociation": oh_pes,
+        "equilibrium_spin_contamination_radicals": spin_radicals,
         "geometry_and_vibrations": geom_rows,
     }
     Path(args.out_json).write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")

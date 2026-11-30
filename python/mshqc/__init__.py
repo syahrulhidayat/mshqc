@@ -275,6 +275,10 @@ def _mol_gradient(
     aux_basis: str = "",
     reference: str = "auto",
     kappa: float = 1.45,
+    freeze_core: bool = False,
+    n_frozen: int = 0,
+    threshold: float = 1.0e-11,
+    orb_grad_tol: float = 1.0e-8,
     **_kw,
 ):
     del eri_mode, eri_method
@@ -284,7 +288,11 @@ def _mol_gradient(
         basis_name=basis,
         aux_basis_name=(aux_basis or None),
         reference=reference,
-        kappa=kappa,
+        threshold=float(threshold),
+        orb_grad_tol=float(orb_grad_tol),
+        kappa=float(kappa),
+        freeze_core=bool(freeze_core),
+        n_frozen=int(n_frozen),
     )
 
 
