@@ -455,6 +455,7 @@ def eval_omp_uhf_point(
     eps_oa, eps_va = eps_a[nf_a:na], eps_a[na:]
     eps_ob, eps_vb = eps_b[nf_b:nb], eps_b[nb:]
 
+    B_oo_a = B_ov_a = B_vv_a = B_oo_b = B_ov_b = B_vv_b = None
     B_oo_a, B_ov_a, B_vv_a, B_oo_b, B_ov_b, B_vv_b = K.transform_3c_mo_blocks_uhf(
         B_ao, Ca_act, Ca_v, Cb_act, Cb_v, nbf
     )
@@ -530,6 +531,7 @@ def optimize_orbitals_rhf(
             mo_ctx['C_act'] = C_act
             mo_ctx['C_vir'] = C_vir
 
+        B_oo = B_ov = B_vv = None  # free previous 3-index MO blocks before realloc
         B_oo, B_ov, B_vv = K.transform_3c_mo_blocks(B, C_act, C_vir, nbf)
         out = corr_fn(B_oo, B_ov, B_vv, eps_o, eps_v)
         if len(out) == 5:

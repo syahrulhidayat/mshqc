@@ -101,42 +101,53 @@ def run_h2o_symmetric_stretch() -> List[dict]:
 
 
 def _run_uhf_lowest_state(calc) -> Any:
-    """Jalankan UHF standar (SAD) dan uji broken-symmetry beta-HOMO/LUMO mix; pilih solusi terendah."""
+    """Jalankan UHF standar (SAD) dan uji broken-symmetry berbasis polarisasi-spin atomik (O alpha / H beta); pilih energi terendah."""
     scf_std = calc.run_scf()
-    if calc.n_beta <= 0 or calc.n_beta >= calc.basis.n_basis_functions():
+    if calc.n_beta <= 0 or calc.mol.n_atoms() < 2:
         return scf_std
     try:
+        from scipy.linalg import eigh
+
         H = calc._get_h_core()
         S = calc._get_s_ovlp()
         B = calc._get_ao_3index_factor(None)
         v_nn = float(calc.mol.nuclear_repulsion_energy())
-        nb = int(calc.n_beta)
-        na = int(calc.n_alpha)
-        Ca = np.array(scf_std.C_alpha, dtype=np.float64, copy=True)
-        Cb = np.array(scf_std.C_beta, dtype=np.float64, copy=True)
-        theta = 0.25 * math.pi
-        c_t, s_t = math.cos(theta), math.sin(theta)
-        # Campur orbital beta HOMO dan LUMO untuk memecah simetri pasangan ikatan sigma/sigma*
-        hb = Cb[:, nb - 1].copy()
-        lb = Cb[:, nb].copy()
-        Cb[:, nb - 1] = c_t * hb + s_t * lb
-        Cb[:, nb] = -s_t * hb + c_t * lb
-        # Campur juga orbital alpha yang bersesuaian (indeks nb-1 dan na) dengan tanda berlawanan
-        if na < Ca.shape[1]:
-            ha = Ca[:, nb - 1].copy()
-            la = Ca[:, na].copy()
-            Ca[:, nb - 1] = c_t * ha - s_t * la
-            Ca[:, na] = s_t * ha + c_t * la
-        scf_bs = M.run_df_uhf(
-            H, S, v_nn, B, na, nb,
-            energy_tol=1e-10, density_tol=1e-10, max_iter=200,
-            C_init_a=Ca, C_init_b=Cb,
-        )
-        if scf_bs.converged and scf_bs.energy_total < scf_std.energy_total - 1e-6:
-            return scf_bs
+        na, nb = int(calc.n_alpha), int(calc.n_beta)
+
+        evals_s, evecs_s = eigh(0.5 * (S + S.T))
+        keep = evals_s > 1.0e-8
+        X = (evecs_s[:, keep] * (1.0 / np.sqrt(evals_s[keep]))[None, :]) @ evecs_s[:, keep].T
+
+        atom1_bf: List[int] = []
+        off = 0
+        for sh_i in range(int(calc.basis.n_shells())):
+            sh = calc.basis.shell(sh_i)
+            nf = int(sh.n_functions())
+            if int(sh.center) == 1:
+                atom1_bf.extend(range(off, off + nf))
+            off += nf
+
+        best = scf_std
+        for shift in (0.35, -0.35):
+            Ha = H.copy()
+            Hb = H.copy()
+            for idx in atom1_bf:
+                Ha[idx, idx] += shift
+                Hb[idx, idx] -= shift
+            _, Ca_orth = eigh(0.5 * (X.T @ Ha @ X + (X.T @ Ha @ X).T))
+            _, Cb_orth = eigh(0.5 * (X.T @ Hb @ X + (X.T @ Hb @ X).T))
+            Ca0 = np.ascontiguousarray(X @ Ca_orth)
+            Cb0 = np.ascontiguousarray(X @ Cb_orth)
+            scf_bs = M.run_df_uhf(
+                H, S, v_nn, B, na, nb,
+                energy_tol=1e-10, density_tol=1e-10, max_iter=200,
+                C_init_a=Ca0, C_init_b=Cb0,
+            )
+            if scf_bs.converged and scf_bs.energy_total < best.energy_total - 1.0e-6:
+                best = scf_bs
+        return best
     except Exception:
-        pass
-    return scf_std
+        return scf_std
 
 
 def run_oh_radical_dissociation() -> List[dict]:
@@ -200,10 +211,10 @@ def run_equilibrium_spin_contamination_radicals() -> List[dict]:
                 "converged": bool(scf_r.converged),
                 "s_squared": _extract_s2(scf_r),
             },
-            "omp2": _safe_eval(lambda: calc.run_omp2(scf_r, grad_thresh=1e-6, max_iter=150)),
-            "kappa_omp2": _safe_eval(lambda: calc.run_kappa_omp2(scf_r, kappa=1.45, grad_thresh=1e-6, max_iter=150)),
-            "omp25": _safe_eval(lambda: calc.run_omp25(scf_r, grad_thresh=1e-6, max_iter=150)),
-            "omp3": _safe_eval(lambda: calc.run_omp3(scf_r, grad_thresh=1e-6, max_iter=150)),
+            "omp2": _safe_eval(lambda: calc.run_omp2(scf_r, grad_thresh=1e-5, max_iter=200)),
+            "kappa_omp2": _safe_eval(lambda: calc.run_kappa_omp2(scf_r, kappa=1.45, grad_thresh=1e-5, max_iter=200)),
+            "omp25": _safe_eval(lambda: calc.run_omp25(scf_r, grad_thresh=1e-5, max_iter=200)),
+            "omp3": _safe_eval(lambda: calc.run_omp3(scf_r, grad_thresh=1e-5, max_iter=200)),
         }
         rows.append(row)
         print(

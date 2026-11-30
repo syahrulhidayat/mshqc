@@ -73,3 +73,12 @@ def test_phase2_polish_contracts() -> None:
     assert "homologous_dz_scaling_exponents" in scale_src
     assert "isolated_zero_t2_memory" in scale_src
     assert '"pyscf_comparison": pyscf_rows' in scale_src
+
+
+def test_lt_sos_z1_uses_aux_chunking_and_omp_frees_mo_blocks() -> None:
+    lt_src = (ROOT / "python/mshqc/methods/lt_sos_omp2.py").read_text(encoding="utf-8")
+    assert "aux_blk = 64" in lt_src
+    omp_src = (ROOT / "python/mshqc/methods/omp_hybrid.py").read_text(encoding="utf-8")
+    assert "B_oo = B_ov = B_vv = None" in omp_src
+    cmake_src = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
+    assert "if(NOT OpenMP_ROOT AND DEFINED ENV{OpenMP_ROOT}" in cmake_src

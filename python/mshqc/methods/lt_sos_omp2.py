@@ -81,7 +81,7 @@ def _assemble_lt_1rdm_and_zvec(
     eps_o: np.ndarray,
     eps_v: np.ndarray,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Rakit (g_oo, g_vv, Z_vo) murni via Level-3 BLAS DGEMM berorde O(N^4) tanpa tensor 4D."""
+    """Rakit (g_oo, g_vv, Z_vo) murni via Level-3 BLAS DGEMM berorde O(N^4) tanpa tensor 4D maupun copy penuh B_vv."""
     no, nv = eps_o.size, eps_v.size
     n_aux = B_ov.shape[1]
     if no == 0 or nv == 0 or n_aux == 0:
@@ -95,15 +95,25 @@ def _assemble_lt_1rdm_and_zvec(
     Xc_o = Xc_3d.transpose(1, 0, 2).reshape(no, n_aux * nv)
     Xd_o = Xd_3d.transpose(1, 0, 2).reshape(no, n_aux * nv)
     g_oo = _assemble_subspace_1rdm(Xc_o @ Bov_o.T, Xd_o @ Bov_o.T, eps_o)
+    del Bov_o, Xc_o, Xd_o
 
     Bov_v = Bov_3d.transpose(2, 0, 1).reshape(nv, n_aux * no)
     Xc_v = Xc_3d.transpose(2, 0, 1).reshape(nv, n_aux * no)
     Xd_v = Xd_3d.transpose(2, 0, 1).reshape(nv, n_aux * no)
     g_vv = _assemble_subspace_1rdm(Xc_v @ Bov_v.T, -(Xd_v @ Bov_v.T), eps_v)
+    del Bov_v, Xd_v
 
-    Bvv_3d = B_vv.T.reshape(n_aux, nv, nv)
+    # Chunked Z1 over auxiliary blocks (64 aux) to avoid duplicating full O(V^2 * N_aux) B_vv array
+    Z1 = np.zeros((nv, no), dtype=np.float64)
+    aux_blk = 64
+    for p0 in range(0, n_aux, aux_blk):
+        p1 = min(p0 + aux_blk, n_aux)
+        bs = p1 - p0
+        b_blk = B_vv[:, p0:p1].T.reshape(bs, nv, nv).transpose(1, 0, 2).reshape(nv, bs * nv)
+        x_blk = Xc_3d[p0:p1].transpose(0, 2, 1).reshape(bs * nv, no)
+        Z1 += b_blk @ x_blk
+
     Boo_3d = B_oo.T.reshape(n_aux, no, no)
-    Z1 = Bvv_3d.transpose(1, 0, 2).reshape(nv, n_aux * nv) @ Xc_3d.transpose(0, 2, 1).reshape(n_aux * nv, no)
     Z2 = Xc_v @ Boo_3d.reshape(n_aux * no, no)
     return g_oo, g_vv, Z1 - Z2
 
