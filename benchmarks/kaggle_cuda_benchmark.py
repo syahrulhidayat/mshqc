@@ -12,7 +12,10 @@ import argparse
 import json
 import os
 import platform
-import resource
+try:
+    import resource
+except ImportError:
+    resource = None
 import shutil
 import subprocess
 import sys
@@ -35,7 +38,9 @@ def peak_cpu_rss_mb() -> float:
                         return float(line.split()[1]) / 1024.0
         except OSError:
             pass
-    return float(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss) / 1024.0
+    if resource is not None:
+        return float(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss) / 1024.0
+    return 0.0
 
 
 def ensure_native_deps(cache_dir: Optional[Path] = None) -> None:
@@ -98,6 +103,20 @@ def _detect_provider(arg_provider: str) -> str:
     if Path("/kaggle").exists():
         return "kaggle"
     return "linux_cuda"
+
+
+def _refresh_editable_import_path() -> None:
+    """Segarkan sys.path & cache importlib setelah `pip install -e .` di proses yang sama."""
+    import importlib
+    import site
+
+    py_src = str((Path.cwd() / "python").resolve())
+    if Path(py_src).is_dir() and py_src not in sys.path:
+        sys.path.insert(0, py_src)
+    for sp in list(site.getsitepackages()) + [site.getusersitepackages()]:
+        if sp and Path(sp).is_dir():
+            site.addsitedir(sp)
+    importlib.invalidate_caches()
 
 
 def main() -> None:

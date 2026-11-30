@@ -9,7 +9,10 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import resource
+try:
+    import resource
+except ImportError:
+    resource = None
 import sys
 import time
 from pathlib import Path
@@ -62,8 +65,33 @@ def peak_rss_mb() -> float:
                         return float(line.split()[1]) / 1024.0
         except OSError:
             pass
-    rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    return float(rss) / (1024.0 * 1024.0 if sys.platform == "darwin" else 1024.0)
+    if resource is not None:
+        rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        return float(rss) / (1024.0 * 1024.0 if sys.platform == "darwin" else 1024.0)
+    if sys.platform == "win32":
+        import ctypes
+        from ctypes import wintypes
+
+        class PROCESS_MEMORY_COUNTERS(ctypes.Structure):
+            _fields_ = [
+                ("cb", wintypes.DWORD),
+                ("PageFaultCount", wintypes.DWORD),
+                ("PeakWorkingSetSize", ctypes.c_size_t),
+                ("WorkingSetSize", ctypes.c_size_t),
+                ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                ("PagefileUsage", ctypes.c_size_t),
+                ("PeakPagefileUsage", ctypes.c_size_t),
+            ]
+
+        counters = PROCESS_MEMORY_COUNTERS()
+        counters.cb = ctypes.sizeof(PROCESS_MEMORY_COUNTERS)
+        hproc = ctypes.windll.kernel32.GetCurrentProcess()
+        if ctypes.windll.psapi.GetProcessMemoryInfo(hproc, ctypes.byref(counters), counters.cb):
+            return float(counters.PeakWorkingSetSize) / (1024.0 * 1024.0)
+    return 0.0
 
 
 def main() -> None:

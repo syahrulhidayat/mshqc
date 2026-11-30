@@ -133,3 +133,13 @@ def test_pyi_stub_has_eval_rmp2_energy_df_and_hybrid_wf_is_manual_selectable() -
     assert "\n  push:" not in wf_src
     for key in ("run_linux:", "run_macos:", "run_windows:", "run_core_tests:", "run_bab4_mshqc:", "run_bab4_psi4:"):
         assert key in wf_src, f"Input {key} hilang di test_mshqc_hybrid.yml"
+
+
+def test_windows_heavy_benchmark_and_colab_editable_refresh_contracts() -> None:
+    heavy_src = (ROOT / "benchmarks/run_heavy_large_v2.py").read_text(encoding="utf-8")
+    assert "except ImportError:\n    resource = None" in heavy_src
+    assert "GetProcessMemoryInfo" in heavy_src
+
+    cuda_src = (ROOT / "benchmarks/kaggle_cuda_benchmark.py").read_text(encoding="utf-8")
+    assert "def _refresh_editable_import_path(" in cuda_src
+    assert "_refresh_editable_import_path()\n    import mshqc" in cuda_src
