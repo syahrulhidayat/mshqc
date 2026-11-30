@@ -1,0 +1,316 @@
+name: CPC Phase 2 Benchmarks (Scaling, Head-to-Head & Physics Cases)
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_scaling:
+        description: "Fase 2A: Scaling 48..412 BF + isolated Peak RSS + thin-core overhead"
+        required: false
+        default: true
+        type: boolean
+      include_412bf:
+        description: "Sertakan C10H8 cc-pVTZ (412 BF) untuk bukti crossover O(N^4) vs O(N^5)"
+        required: false
+        default: true
+        type: boolean
+      max_omp3_nbf:
+        description: "Batas Nbf maksimum untuk menjalankan DF-OMP3 di CPU (default 190 = s.d. C10H8 DZ)"
+        required: false
+        default: "190"
+        type: string
+      run_head2head:
+        description: "Fase 2A: Head-to-head mshqc vs Psi4 & PySCF pada CPU runner identik"
+        required: false
+        default: true
+        type: boolean
+      run_physics:
+        description: "Fase 2B: Kurva disosiasi H2O/OH & optimisasi geometri + vibrasi 5 molekul"
+        required: false
+        default: true
+        type: boolean
+
+jobs:
+  phase2-scaling-mshqc:
+    name: Phase 2A Scaling 48-412 BF & Overhead (ubuntu-latest)
+    runs-on: ubuntu-latest
+    if: inputs.run_scaling == true
+    timeout-minutes: 60
+    env:
+      OMP_NUM_THREADS: "4"
+      OMP_WAIT_POLICY: "PASSIVE"
+      TBLIS_NUM_THREADS: "4"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch Basis Sets from mshqc-basis
+        shell: bash -eo pipefail {0}
+        run: |
+          git clone --depth 1 https://github.com/syahrulhidayat/mshqc-basis.git /tmp/mshqc-basis
+          mkdir -p data/basis python/mshqc/basis
+          cp -rf /tmp/mshqc-basis/data/basis/* data/basis/
+          cp -rf /tmp/mshqc-basis/data/basis/* python/mshqc/basis/
+          rm -rf /tmp/mshqc-basis
+
+      - name: Set up Micromamba Build Environment
+        uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-name: p2_scale_env
+          create-args: >-
+            -c conda-forge
+            python=3.11 cmake ninja make pkg-config cxx-compiler c-compiler
+            llvm-openmp eigen openblas liblapacke nanobind setuptools wheel pip
+            numpy scipy
+
+      - name: Restore Cached libcint & TBLIS
+        uses: actions/cache@v4
+        with:
+          path: .cache_local_deps
+          key: local-geom-deps-Linux-v2
+
+      - name: Install Cached libcint & TBLIS and Build mshqc
+        shell: bash -el {0}
+        run: |
+          set -o pipefail
+          micromamba activate p2_scale_env
+          if [ ! -f ".cache_local_deps/lib/libtblis.a" ] || [ ! -f ".cache_local_deps/lib/libcint.a" ]; then
+            echo "::error::Cache local-geom-deps-Linux-v2 belum ada; jalankan test_mshqc_hybrid.yml dulu."
+            exit 1
+          fi
+          cp -rf .cache_local_deps/include/* "$CONDA_PREFIX/include/"
+          cp -rf .cache_local_deps/lib/* "$CONDA_PREFIX/lib/"
+          export TBLIS_DIR="$CONDA_PREFIX"
+          export OpenMP_ROOT="$CONDA_PREFIX"
+          export CMAKE_PREFIX_PATH="$CONDA_PREFIX"
+          export CMAKE_ARGS="-DOpenMP_ROOT=$CONDA_PREFIX"
+          export CMAKE_BUILD_PARALLEL_LEVEL=4
+          python -m pip install --no-build-isolation --no-deps -e .
+
+      - name: Run Systematic CPU Scaling & Thin-Core Overhead Suite
+        shell: bash -el {0}
+        run: |
+          set -o pipefail
+          micromamba activate p2_scale_env
+          EXTRA=""
+          if [ "${{ inputs.include_412bf }}" != "true" ]; then
+            EXTRA="--no-412bf"
+          fi
+          python repro_cpc/run_phase2_scaling.py \
+            --mode scaling \
+            --max-omp3-nbf "${{ inputs.max_omp3_nbf }}" \
+            $EXTRA \
+            --out-json phase2_scaling_raw.json \
+            --out-md phase2_scaling_summary.md 2>&1 | tee phase2_scaling_log.txt
+          cat phase2_scaling_summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Phase 2A Scaling Artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cpc-phase2-scaling
+          path: |
+            phase2_scaling_raw.json
+            phase2_scaling_summary.md
+            phase2_scaling_log.txt
+          if-no-files-found: ignore
+
+  phase2-head2head-psi4-pyscf:
+    name: Phase 2A Head-to-Head mshqc vs Psi4 & PySCF (Same Runner CPU)
+    runs-on: ubuntu-latest
+    if: inputs.run_head2head == true
+    timeout-minutes: 60
+    env:
+      OMP_NUM_THREADS: "4"
+      OMP_WAIT_POLICY: "PASSIVE"
+      TBLIS_NUM_THREADS: "4"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch Basis Sets from mshqc-basis
+        shell: bash -eo pipefail {0}
+        run: |
+          git clone --depth 1 https://github.com/syahrulhidayat/mshqc-basis.git /tmp/mshqc-basis
+          mkdir -p data/basis python/mshqc/basis
+          cp -rf /tmp/mshqc-basis/data/basis/* data/basis/
+          cp -rf /tmp/mshqc-basis/data/basis/* python/mshqc/basis/
+          rm -rf /tmp/mshqc-basis
+
+      - name: Set up Micromamba Build Environment for mshqc
+        uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-name: p2_h2h_env
+          create-args: >-
+            -c conda-forge
+            python=3.11 cmake ninja make pkg-config cxx-compiler c-compiler
+            llvm-openmp eigen openblas liblapacke nanobind setuptools wheel pip
+            numpy scipy
+
+      - name: Restore Cached libcint & TBLIS
+        uses: actions/cache@v4
+        with:
+          path: .cache_local_deps
+          key: local-geom-deps-Linux-v2
+
+      - name: Build mshqc & Run Head-to-Head (mshqc)
+        shell: bash -el {0}
+        run: |
+          set -o pipefail
+          micromamba activate p2_h2h_env
+          cp -rf .cache_local_deps/include/* "$CONDA_PREFIX/include/"
+          cp -rf .cache_local_deps/lib/* "$CONDA_PREFIX/lib/"
+          export TBLIS_DIR="$CONDA_PREFIX"
+          export OpenMP_ROOT="$CONDA_PREFIX"
+          export CMAKE_PREFIX_PATH="$CONDA_PREFIX"
+          export CMAKE_ARGS="-DOpenMP_ROOT=$CONDA_PREFIX"
+          export CMAKE_BUILD_PARALLEL_LEVEL=4
+          python -m pip install --no-build-isolation --no-deps -e .
+          python repro_cpc/run_phase2_scaling.py --mode head2head-mshqc --out-json h2h_mshqc.json
+
+      - name: Restore Cached Psi4 Environment
+        uses: actions/cache@v4
+        with:
+          path: ~/micromamba/envs/psi4_env
+          key: psi4-env-Linux-py311-v1
+
+      - name: Run Head-to-Head (Psi4 dfocc on Same CPU)
+        shell: bash -el {0}
+        run: |
+          set -o pipefail
+          if [ ! -x "$MAMBA_ROOT_PREFIX/envs/psi4_env/bin/python" ]; then
+            micromamba create -y -n psi4_env -c conda-forge python=3.11 psi4 numpy scipy
+          fi
+          micromamba activate psi4_env
+          if ! python -c "import psi4" >/dev/null 2>&1; then
+            python - << 'PYPATCH'
+          import pathlib, re, sys
+          for fp in pathlib.Path(sys.prefix).rglob("psi4/driver/procrouting/proc_table.py"):
+              txt = fp.read_text(encoding="utf-8")
+              pat = r"for key in functionals:\s+ssuper = build_superfunctional_from_dictionary\(functionals\[key\], 1, 1, True\)\[0\]"
+              rep = (
+                  "for key in list(functionals.keys()):\n"
+                  "    try:\n"
+                  "        ssuper = build_superfunctional_from_dictionary(functionals[key], 1, 1, True)[0]\n"
+                  "    except Exception:\n"
+                  "        functionals.pop(key, None)\n"
+                  "        continue"
+              )
+              new_txt, cnt = re.subn(pat, rep, txt)
+              if cnt > 0:
+                  fp.write_text(new_txt, encoding="utf-8")
+          PYPATCH
+          fi
+          unset MKL_NUM_THREADS OPENBLAS_NUM_THREADS BLIS_NUM_THREADS
+          export OMP_NUM_THREADS=4 OMP_MAX_ACTIVE_LEVELS=1 OMP_NESTED=FALSE
+          export PSI_SCRATCH="$RUNNER_TEMP/psi4_p2_scratch"
+          mkdir -p "$PSI_SCRATCH"
+          python repro_cpc/run_phase2_scaling.py --mode head2head-psi4 --out-json h2h_psi4.json
+          rm -rf "$PSI_SCRATCH"
+
+      - name: Run Head-to-Head (PySCF DF-RHF/DF-MP2 on Same CPU)
+        shell: bash -el {0}
+        run: |
+          set -o pipefail
+          micromamba activate p2_h2h_env
+          python -m pip install -q pyscf
+          python repro_cpc/run_phase2_scaling.py --mode head2head-pyscf --out-json h2h_pyscf.json
+
+      - name: Compare Head-to-Head Results & Publish Summary
+        shell: bash -el {0}
+        run: |
+          set -o pipefail
+          micromamba activate p2_h2h_env
+          python repro_cpc/run_phase2_scaling.py \
+            --mode compare-h2h \
+            --mshqc-json h2h_mshqc.json \
+            --psi4-json h2h_psi4.json \
+            --pyscf-json h2h_pyscf.json \
+            --out-json phase2_head2head_summary.json \
+            --out-md phase2_head2head_summary.md
+          cat phase2_head2head_summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Head-to-Head Artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cpc-phase2-head2head
+          path: |
+            h2h_mshqc.json
+            h2h_psi4.json
+            h2h_pyscf.json
+            phase2_head2head_summary.json
+            phase2_head2head_summary.md
+          if-no-files-found: ignore
+
+  phase2-physics-cases:
+    name: Phase 2B Physics Cases (Bond Dissociation & Geom/Vib)
+    runs-on: ubuntu-latest
+    if: inputs.run_physics == true
+    timeout-minutes: 35
+    env:
+      OMP_NUM_THREADS: "4"
+      OMP_WAIT_POLICY: "PASSIVE"
+      TBLIS_NUM_THREADS: "4"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch Basis Sets from mshqc-basis
+        shell: bash -eo pipefail {0}
+        run: |
+          git clone --depth 1 https://github.com/syahrulhidayat/mshqc-basis.git /tmp/mshqc-basis
+          mkdir -p data/basis python/mshqc/basis
+          cp -rf /tmp/mshqc-basis/data/basis/* data/basis/
+          cp -rf /tmp/mshqc-basis/data/basis/* python/mshqc/basis/
+          rm -rf /tmp/mshqc-basis
+
+      - name: Set up Micromamba Build Environment
+        uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-name: p2_phys_env
+          create-args: >-
+            -c conda-forge
+            python=3.11 cmake ninja make pkg-config cxx-compiler c-compiler
+            llvm-openmp eigen openblas liblapacke nanobind setuptools wheel pip
+            numpy scipy
+
+      - name: Restore Cached libcint & TBLIS
+        uses: actions/cache@v4
+        with:
+          path: .cache_local_deps
+          key: local-geom-deps-Linux-v2
+
+      - name: Build mshqc & Run Phase 2B Physics Cases
+        shell: bash -el {0}
+        run: |
+          set -o pipefail
+          micromamba activate p2_phys_env
+          cp -rf .cache_local_deps/include/* "$CONDA_PREFIX/include/"
+          cp -rf .cache_local_deps/lib/* "$CONDA_PREFIX/lib/"
+          export TBLIS_DIR="$CONDA_PREFIX"
+          export OpenMP_ROOT="$CONDA_PREFIX"
+          export CMAKE_PREFIX_PATH="$CONDA_PREFIX"
+          export CMAKE_ARGS="-DOpenMP_ROOT=$CONDA_PREFIX"
+          export CMAKE_BUILD_PARALLEL_LEVEL=4
+          python -m pip install --no-build-isolation --no-deps -e .
+          python repro_cpc/run_phase2_physics_cases.py \
+            --out-json phase2_physics_cases.json \
+            --out-md phase2_physics_cases.md 2>&1 | tee phase2_physics_cases_log.txt
+          cat phase2_physics_cases.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Phase 2B Physics Artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cpc-phase2-physics-cases
+          path: |
+            phase2_physics_cases.json
+            phase2_physics_cases.md
+            phase2_physics_cases_log.txt
+          if-no-files-found: ignore

@@ -73,3 +73,5 @@ inject_phase1_*.py
 *.phase1.bak
 inject_fix_*.py
 *.tsanfix.bak
+inject_phase2_*.py
+*.phase2.bak
