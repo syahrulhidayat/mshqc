@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """
 benchmarks/kaggle_cuda_benchmark.py
-Runner CUDA FP64 untuk Kaggle GPU (T4 gratis) berbasis PyTorch backend mshqc v2.0.
+Runner CUDA FP64 universal untuk Kaggle GPU & Google Colab (A100/L4/T4)
+berbasis PyTorch backend mshqc v2.0+ (0 baris CUDA C++).
 Menghasilkan cuda_gpu_benchmark_summary.md dan cuda_gpu_benchmark_raw.json
-dengan skema identik .modal/gpu_benchmark.py (termasuk FP64 GEMM TFLOPS roofline).
+secara inkremental (termasuk FP64 GEMM 4096x4096 roofline).
 """
 from __future__ import annotations
 
@@ -12,10 +13,12 @@ import json
 import os
 import platform
 import resource
+import shutil
 import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import Optional
 
 
 def run_cmd(cmd: str) -> None:
@@ -35,19 +38,31 @@ def peak_cpu_rss_mb() -> float:
     return float(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss) / 1024.0
 
 
-def ensure_native_deps() -> None:
-    if not Path("/usr/local/lib/libtblis.a").exists() or not Path("/usr/local/lib/libcint.a").exists():
+def ensure_native_deps(cache_dir: Optional[Path] = None) -> None:
+    if not Path("/usr/include/eigen3/Eigen/Dense").exists() or shutil.which("ninja") is None:
         run_cmd(
             "apt-get update -qq && apt-get install -y -qq "
             "cmake ninja-build build-essential pkg-config "
             "libopenblas-dev liblapacke-dev libeigen3-dev libomp-dev"
         )
+
+    restored = False
+    if cache_dir is not None:
+        c_lib = cache_dir / "lib"
+        c_inc = cache_dir / "include"
+        if (c_lib / "libtblis.a").exists() and (c_lib / "libcint.a").exists() and c_inc.exists():
+            print(f"[CACHE HIT] Memulihkan libcint & TBLIS dari {cache_dir} ...", flush=True)
+            run_cmd(f'cp -rf "{c_inc}/"* /usr/local/include/ && cp -rf "{c_lib}/"* /usr/local/lib/ && ldconfig')
+            restored = True
+
+    if not restored and (not Path("/usr/local/lib/libtblis.a").exists() or not Path("/usr/local/lib/libcint.a").exists()):
+        ncpu = str(min(8, os.cpu_count() or 4))
         run_cmd("rm -rf /tmp/libcint && git clone --depth 1 -b v6.1.2 https://github.com/sunqm/libcint.git /tmp/libcint")
         run_cmd(
             "cmake -S /tmp/libcint -B /tmp/libcint/build -GNinja "
             "-DCMAKE_INSTALL_PREFIX=/usr/local -DCMAKE_POSITION_INDEPENDENT_CODE=ON "
             "-DCMAKE_C_FLAGS='-O3 -fPIC -std=gnu17' -DENABLE_EXAMPLE=0 -DENABLE_TEST=0 -DBUILD_SHARED_LIBS=OFF && "
-            "cmake --build /tmp/libcint/build -j4 && cmake --install /tmp/libcint/build"
+            f"cmake --build /tmp/libcint/build -j{ncpu} && cmake --install /tmp/libcint/build"
         )
         run_cmd("rm -rf /tmp/tblis && git clone --depth 1 -b v1.2.0 https://github.com/devinamatthews/tblis.git /tmp/tblis")
         run_cmd(
@@ -58,50 +73,76 @@ def ensure_native_deps() -> None:
             "sed -i '1i #include <stdlib.h>' src/external/tci/tci/task_set.c && "
             "./configure --prefix=/usr/local --enable-static --disable-shared --with-pic --without-hwloc "
             "--enable-config=haswell,zen,core2,reference CFLAGS='-O3 -fPIC -std=gnu17' CXXFLAGS='-O3 -fPIC -std=c++17' && "
-            "make -j4 bin_PROGRAMS= noinst_PROGRAMS= check_PROGRAMS= && "
-            "make install bin_PROGRAMS= noinst_PROGRAMS= check_PROGRAMS="
+            f"make -j{ncpu} bin_PROGRAMS= noinst_PROGRAMS= check_PROGRAMS= && "
+            "make install bin_PROGRAMS= noinst_PROGRAMS= check_PROGRAMS= && ldconfig"
         )
+        if cache_dir is not None:
+            (cache_dir / "include").mkdir(parents=True, exist_ok=True)
+            (cache_dir / "lib").mkdir(parents=True, exist_ok=True)
+            run_cmd(
+                f'cp -rf /usr/local/include/cint*.h /usr/local/include/tci* /usr/local/include/tblis "{cache_dir}/include/" && '
+                f'cp -rf /usr/local/lib/libcint.a /usr/local/lib/libtblis.a /usr/local/lib/libtci.a "{cache_dir}/lib/"'
+            )
+            print(f"[CACHE SAVED] libcint & TBLIS disimpan ke {cache_dir}", flush=True)
+
     if not Path("data/basis").exists() or not any(Path("data/basis").glob("*.gbs")):
         run_cmd("rm -rf /tmp/mshqc-basis && git clone --depth 1 https://github.com/syahrulhidayat/mshqc-basis.git /tmp/mshqc-basis")
         run_cmd("mkdir -p data/basis python/mshqc/basis && cp -rf /tmp/mshqc-basis/data/basis/* data/basis/ && cp -rf /tmp/mshqc-basis/data/basis/* python/mshqc/basis/")
 
 
+def _detect_provider(arg_provider: str) -> str:
+    if arg_provider != "auto":
+        return arg_provider
+    if Path("/content").exists() or "COLAB_RELEASE_TAG" in os.environ:
+        return "google_colab"
+    if Path("/kaggle").exists():
+        return "kaggle"
+    return "linux_cuda"
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="mshqc v2.0 Kaggle CUDA FP64 Benchmark Runner")
-    parser.add_argument("--mode", choices=["smoke", "heavy", "cpc_scaling"], default="smoke")
+    parser = argparse.ArgumentParser(description="mshqc CUDA FP64 Benchmark Runner (Colab A100 / Kaggle)")
+    parser.add_argument("--mode", choices=["smoke", "heavy", "cpc_scaling"], default="cpc_scaling")
+    parser.add_argument("--provider", choices=["auto", "google_colab", "kaggle", "linux_cuda"], default="auto")
+    parser.add_argument("--cpu-threads", type=int, default=4, help="Jumlah thread CPU pembanding (default 4 agar sejajar CI)")
     parser.add_argument("--out-dir", default="/kaggle/working")
+    parser.add_argument("--deps-cache-dir", default="", help="Folder cache opsional (mis. Google Drive) untuk libcint/TBLIS")
     parser.add_argument("--git-sha", default=os.environ.get("MSHQC_GIT_SHA", "local"))
     args = parser.parse_args()
 
+    provider = _detect_provider(args.provider)
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+    cache_dir = Path(args.deps_cache_dir) if args.deps_cache_dir.strip() else None
 
     import torch  # type: ignore
 
     if not torch.cuda.is_available():
-        raise SystemExit("CUDA GPU tidak terdeteksi di Kaggle. Pastikan enable_gpu=true.")
+        raise SystemExit("CUDA GPU tidak terdeteksi. Aktifkan Runtime -> Change runtime type -> A100 GPU (Colab) atau GPU (Kaggle).")
 
-    os.environ["OMP_NUM_THREADS"] = "4"
-    os.environ["TBLIS_NUM_THREADS"] = "4"
+    n_thr = str(max(1, int(args.cpu_threads)))
+    os.environ["OMP_NUM_THREADS"] = n_thr
+    os.environ["TBLIS_NUM_THREADS"] = n_thr
     os.environ["OPENBLAS_NUM_THREADS"] = "1"
-    os.environ["CMAKE_BUILD_PARALLEL_LEVEL"] = "4"
+    os.environ["MKL_NUM_THREADS"] = "1"
+    os.environ["CMAKE_BUILD_PARALLEL_LEVEL"] = str(min(8, os.cpu_count() or 4))
 
     gpu_name = torch.cuda.get_device_name(0)
     gpu_total_gb = torch.cuda.get_device_properties(0).total_memory / (1024.0 ** 3)
-    print(f"=== Kaggle GPU Info: {gpu_name} ({gpu_total_gb:.1f} GB, CUDA {torch.version.cuda}) ===", flush=True)
+    print(f"=== [{provider}] GPU Info: {gpu_name} ({gpu_total_gb:.1f} GB, CUDA {torch.version.cuda}, CPU threads={n_thr}) ===", flush=True)
 
-    ensure_native_deps()
+    ensure_native_deps(cache_dir=cache_dir)
     os.environ["MSHQC_BASIS_PATH"] = str(Path("data/basis").resolve())
 
     py = f'"{sys.executable}"'
     run_cmd(f'{py} -m pip install -q "nanobind>=1.9.0" pytest')
-    run_cmd(f"CMAKE_BUILD_PARALLEL_LEVEL=4 {py} -m pip install --no-build-isolation --no-deps -e .")
+    run_cmd(f"CMAKE_BUILD_PARALLEL_LEVEL={os.environ['CMAKE_BUILD_PARALLEL_LEVEL']} {py} -m pip install --no-build-isolation --no-deps -e .")
     run_cmd(f"{py} -m pytest tests/test_thin_core_stage12_polish.py -v -s")
 
     import mshqc
     from mshqc.backends import enable_torch_backend, use_backend
 
-    # Ukur throughput FP64 GEMM 2048x2048 untuk transparansi roofline CPC
+    # Ukur throughput FP64 GEMM 4096x4096 (2x warmup + rata-rata 5x) untuk roofline CPC akurat
     n_gemm = 4096
     n_rep = 5
     a = torch.ones((n_gemm, n_gemm), dtype=torch.float64, device="cuda")
@@ -116,6 +157,7 @@ def main() -> None:
     fp64_tflops = (n_rep * 2.0 * (n_gemm ** 3)) / ((time.perf_counter() - tg0) * 1e12)
     del a, b
     torch.cuda.empty_cache()
+    print(f"=== Measured FP64 GEMM 4096x4096 Roofline: {fp64_tflops:.3f} TFLOPS ===", flush=True)
 
     cuda_backend = enable_torch_backend(device="cuda", name="cuda", fallback_to_cpp=True)
 
@@ -157,16 +199,38 @@ def main() -> None:
     elif args.mode == "heavy":
         systems.append(("C6H6 (264 BF, FC)", mshqc.molecule("C6H6"), "cc-pVTZ", True, True, False))
 
-    lines = [
-        f"### mshqc v{mshqc.__version__} CUDA FP64 Benchmark ({gpu_name}, mode={args.mode})",
-        f"- **FP64 GEMM 4096 Throughput:** `{fp64_tflops:.3f} TFLOPS` | **CUDA:** `{torch.version.cuda}` | **SHA:** `{args.git_sha[:10]}`",
+    header_lines = [
+        f"### mshqc v{mshqc.__version__} CUDA FP64 Benchmark ({gpu_name}, provider={provider}, mode={args.mode})",
+        f"- **FP64 GEMM 4096 Throughput:** `{fp64_tflops:.3f} TFLOPS` | **VRAM:** `{gpu_total_gb:.1f} GB` | **CUDA:** `{torch.version.cuda}` | **CPU Threads:** `{n_thr}` | **Source:** `hybrid-v2@{args.git_sha[:10]}`",
         "",
-        "| System | Basis | Nbf | t_RHF (CPU/GPU) | t_OMP2 (CPU/GPU) | t_LT-SOS (CPU/GPU) | t_OMP3 (CPU/GPU) | Speedup OMP3 | |dE_max| | Peak VRAM (MB) |",
-        "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "| System | Basis | Nbf | t_RHF (CPU/GPU) | t_OMP2 (CPU/GPU) | t_LT-SOS (CPU/GPU) | Speedup LT-SOS | t_OMP3 (CPU/GPU) | Speedup OMP3 | |dE_max| | Peak VRAM (MB) |",
+        "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
-
+    table_lines = []
     records = []
+
+    def _flush_outputs() -> None:
+        report_md = "\n".join(header_lines + table_lines) + "\n"
+        payload = {
+            "mshqc_version": str(mshqc.__version__),
+            "git_sha": args.git_sha,
+            "mode": args.mode,
+            "provider": provider,
+            "gpu_name": gpu_name,
+            "gpu_vram_gb": round(gpu_total_gb, 2),
+            "cpu_threads": int(n_thr),
+            "cuda_version": torch.version.cuda,
+            "torch_version": torch.__version__,
+            "fp64_gemm_4096_tflops": round(fp64_tflops, 3),
+            "platform": platform.platform(),
+            "records": records,
+            "markdown": report_md,
+        }
+        (out_dir / "cuda_gpu_benchmark_summary.md").write_text(report_md, encoding="utf-8")
+        (out_dir / "cuda_gpu_benchmark_raw.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
     for label, mol, basis, fc, do_omp2, do_omp3 in systems:
+        print(f"\n--- Running {label} [{basis}] (do_omp3={do_omp3}) ---", flush=True)
         calc_c = mshqc.MSHQCCalculator(mol, basis_name=basis, eri_method="df", freeze_core=fc)
         nbf = int(calc_c.basis.n_basis_functions())
         t0 = time.perf_counter(); scf_c = calc_c.run_scf(); t_rhf_c = time.perf_counter() - t0
@@ -206,6 +270,7 @@ def main() -> None:
         if o3_c and o3_g:
             assert de_o3 < 1e-9, f"OMP3 CUDA parity mismatch: {de_o3}"
 
+        sp_lt = t_lt_c / max(t_lt_g, 1e-6)
         o2_col = f"{t_o2_c:.2f}s / {t_o2_g:.2f}s" if (t_o2_c is not None and t_o2_g is not None) else "skip"
         if t_o3_c is not None and t_o3_g is not None:
             o3_col = f"{t_o3_c:.2f}s / {t_o3_g:.2f}s"
@@ -214,44 +279,36 @@ def main() -> None:
         else:
             o3_col, sp_o3, sp_col = "skip", None, "-"
 
-        lines.append(
+        row_md = (
             f"| {label} | {basis} | {nbf} | {t_rhf_c:.2f}s / {t_rhf_g:.2f}s | "
-            f"{o2_col} | {t_lt_c:.2f}s / {t_lt_g:.2f}s | {o3_col} | {sp_col} | "
+            f"{o2_col} | {t_lt_c:.2f}s / {t_lt_g:.2f}s | {sp_lt:.2f}x | {o3_col} | {sp_col} | "
             f"{de_max:.2e} | {peak_vram_mb:.1f} |"
         )
+        table_lines.append(row_md)
         records.append({
             "label": label,
             "basis": basis,
             "nbf": nbf,
             "freeze_core": fc,
-            "t_rhf_cpu": t_rhf_c, "t_rhf_gpu": t_rhf_g, "de_rhf": de_rhf,
-            "t_omp2_cpu": t_o2_c, "t_omp2_gpu": t_o2_g, "de_omp2": de_o2,
-            "t_lt_sos_cpu": t_lt_c, "t_lt_sos_gpu": t_lt_g, "de_lt_sos": de_lt,
-            "t_omp3_cpu": t_o3_c, "t_omp3_gpu": t_o3_g, "de_omp3": de_o3,
-            "speedup_omp3": sp_o3,
-            "speedup_lt_sos": t_lt_c / max(t_lt_g, 1e-6),
+            "t_rhf_cpu": round(t_rhf_c, 4), "t_rhf_gpu": round(t_rhf_g, 4), "de_rhf": de_rhf,
+            "t_omp2_cpu": round(t_o2_c, 4) if t_o2_c is not None else None,
+            "t_omp2_gpu": round(t_o2_g, 4) if t_o2_g is not None else None,
+            "de_omp2": de_o2,
+            "t_lt_sos_cpu": round(t_lt_c, 4), "t_lt_sos_gpu": round(t_lt_g, 4), "de_lt_sos": de_lt,
+            "t_omp3_cpu": round(t_o3_c, 4) if t_o3_c is not None else None,
+            "t_omp3_gpu": round(t_o3_g, 4) if t_o3_g is not None else None,
+            "de_omp3": de_o3,
+            "speedup_omp2": round(t_o2_c / max(t_o2_g, 1e-6), 2) if (t_o2_c and t_o2_g) else None,
+            "speedup_lt_sos": round(sp_lt, 2),
+            "speedup_omp3": round(sp_o3, 2) if sp_o3 is not None else None,
             "peak_vram_mb": round(peak_vram_mb, 2),
             "peak_cpu_rss_mb": round(peak_cpu_mb, 2),
         })
+        print(f"[DONE] {row_md}", flush=True)
         cuda_backend.clear_cache()
+        _flush_outputs()
 
-    report_md = "\n".join(lines) + "\n"
-    payload = {
-        "git_sha": args.git_sha,
-        "mode": args.mode,
-        "provider": "kaggle",
-        "gpu_name": gpu_name,
-        "gpu_vram_gb": round(gpu_total_gb, 2),
-        "cuda_version": torch.version.cuda,
-        "torch_version": torch.__version__,
-        "fp64_gemm_4096_tflops": round(fp64_tflops, 3),
-        "platform": platform.platform(),
-        "records": records,
-        "markdown": report_md,
-    }
-    (out_dir / "cuda_gpu_benchmark_summary.md").write_text(report_md, encoding="utf-8")
-    (out_dir / "cuda_gpu_benchmark_raw.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-    print("\n" + report_md, flush=True)
+    print("\n" + (out_dir / "cuda_gpu_benchmark_summary.md").read_text(encoding="utf-8"), flush=True)
 
 
 if __name__ == "__main__":

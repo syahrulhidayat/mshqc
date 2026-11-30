@@ -96,3 +96,20 @@ def test_phase2_windows_compat_and_speed_contracts() -> None:
     prim_cc = (ROOT / "src/kernels/primitives.cc").read_text(encoding="utf-8")
     assert "selfadjointView<Eigen::Lower>().rankUpdate(T_batch)" in prim_cc
     assert "eval_rmp2_energy_df(" in prim_cc
+
+
+def test_gpu_kaggle_manual_only_and_colab_a100_notebook_valid() -> None:
+    import json
+    yml_txt = (ROOT / ".github/workflows/gpu_cuda_kaggle.yml").read_text(encoding="utf-8")
+    assert "workflow_dispatch:" in yml_txt
+    assert "\n  push:" not in yml_txt
+    assert 'if [ "$COMPLETED" -ne 1 ]' in yml_txt
+    assert 'if [ ! -f kaggle_artifacts/kaggle_cuda_status.txt ]' in yml_txt
+
+    nb_path = ROOT / "notebooks/colab_a100_cpc_benchmark.ipynb"
+    assert nb_path.exists()
+    nb = json.loads(nb_path.read_text(encoding="utf-8"))
+    assert nb["metadata"]["colab"]["gpuType"] == "A100"
+    joined = "\n".join("".join(c.get("source", [])) for c in nb["cells"])
+    assert "mshqc_sync" in joined and "gpu_results" in joined
+    assert "--mode', 'cpc_scaling'" in joined

@@ -17,6 +17,11 @@ on:
         required: true
         default: "mshqc-cuda-ci-runner"
         type: string
+      max_poll_minutes:
+        description: "Batas tunggu antrean+eksekusi Kaggle dalam menit sebelum gagal eksplisit"
+        required: false
+        default: "45"
+        type: string
 
 jobs:
   kaggle-cuda-gpu:
@@ -113,21 +118,21 @@ jobs:
               "    print('>>>', cmd, flush=True)",
               "    with LOG.open('a', encoding='utf-8') as lf:",
               "        lf.write(f'\\n>>> {cmd}\\n')",
-              "        p = subprocess.Popen(cmd, shell=True, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)",
-              "        for line in p.stdout:",
-              "            sys.stdout.write(line); sys.stdout.flush(); lf.write(line)",
-              "        rc = p.wait()",
+              "    p = subprocess.Popen(cmd, shell=True, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)",
+              "    for line in p.stdout:",
+              "        sys.stdout.write(line); sys.stdout.flush(); lf.write(line)",
+              "    rc = p.wait()",
               "    if rc != 0:",
               "        raise RuntimeError(f'Exit {rc}: {cmd}')",
               "try:",
               "    LOG.write_text('', encoding='utf-8')",
               "    if shutil.which('nvidia-smi') is None:",
-              "        raise RuntimeError('Kontainer Kaggle jatuh ke CPU-only (nvidia-smi tidak ada). Pastikan Phone Verification aktif & kuota GPU > 0, atau jalankan di Kaggle Notebook UI dengan Accelerator GPU P100.')",
+              "        raise RuntimeError('Kontainer Kaggle jatuh ke CPU-only (nvidia-smi tidak ada).')",
               "    run('nvidia-smi')",
               "    run('rm -rf /tmp/mshqc')",
               "    run(f'git clone --branch {GIT_REF} --depth 50 {REPO_URL} /tmp/mshqc')",
               "    run(f'git checkout {GIT_SHA}', cwd='/tmp/mshqc')",
-              "    run(f'{sys.executable} benchmarks/kaggle_cuda_benchmark.py --mode {RUN_MODE} --out-dir /kaggle/working --git-sha {GIT_SHA}', cwd='/tmp/mshqc')",
+              "    run(f'{sys.executable} benchmarks/kaggle_cuda_benchmark.py --provider kaggle --mode {RUN_MODE} --out-dir /kaggle/working --git-sha {GIT_SHA}', cwd='/tmp/mshqc')",
               "    STATUS.write_text('PASSED\\n', encoding='utf-8')",
               "except Exception as exc:",
               "    with LOG.open('a', encoding='utf-8') as lf:",
@@ -139,24 +144,30 @@ jobs:
           print(f"[OK] Prepared Kaggle kernel: {metadata['id']}")
           GENEOF
 
-      - name: Push & Poll Kaggle GPU Kernel
+      - name: Push & Poll Kaggle GPU Kernel (Strict Completion Gate)
         env:
           KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
           KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
           KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
           KERNEL_SLUG: ${{ inputs.kernel_slug }}
+          MAX_POLL_MINUTES: ${{ inputs.max_poll_minutes }}
         run: |
           set -euo pipefail
           SLUG="$(echo "$KERNEL_SLUG" | tr '[:upper:]_' '[:lower:]-')"
           KERNEL_ID="${KAGGLE_USERNAME}/${SLUG}"
+          MAX_POLLS=$(( MAX_POLL_MINUTES * 3 ))
 
           kaggle kernels push -p /tmp/kaggle_mshqc_job
           sleep 15
-          for i in $(seq 1 150); do
+          COMPLETED=0
+          LAST_STATUS=""
+          for i in $(seq 1 "$MAX_POLLS"); do
             STATUS_OUT="$(kaggle kernels status "$KERNEL_ID" 2>&1 || true)"
-            echo "[Poll $i] $STATUS_OUT"
+            LAST_STATUS="$STATUS_OUT"
+            echo "[Poll $i/$MAX_POLLS] $STATUS_OUT"
             LOWER="$(echo "$STATUS_OUT" | tr '[:upper:]' '[:lower:]')"
             if echo "$LOWER" | grep -q "complete"; then
+              COMPLETED=1
               break
             fi
             if echo "$LOWER" | grep -qE "error|cancel"; then
@@ -169,20 +180,27 @@ jobs:
             sleep 20
           done
 
+          if [ "$COMPLETED" -ne 1 ]; then
+            echo "::error::Timeout menunggu Kaggle GPU (${MAX_POLL_MINUTES} menit). Status terakhir: ${LAST_STATUS}. Untuk A100 FP64 cepat, gunakan notebooks/colab_a100_cpc_benchmark.ipynb."
+            exit 1
+          fi
+
           mkdir -p kaggle_artifacts
           kaggle kernels output "$KERNEL_ID" -p kaggle_artifacts || true
           ls -la kaggle_artifacts
+          if [ ! -f kaggle_artifacts/kaggle_cuda_status.txt ]; then
+            echo "::error::kaggle_cuda_status.txt tidak ditemukan di artefak output Kaggle."
+            exit 1
+          fi
           if [ -f kaggle_artifacts/cuda_gpu_benchmark_summary.md ]; then
             cat kaggle_artifacts/cuda_gpu_benchmark_summary.md >> "$GITHUB_STEP_SUMMARY"
           fi
-          if [ -f kaggle_artifacts/kaggle_cuda_status.txt ]; then
-            grep -q "^PASSED" kaggle_artifacts/kaggle_cuda_status.txt
-          fi
+          grep -q "^PASSED" kaggle_artifacts/kaggle_cuda_status.txt
 
       - name: Upload Kaggle CUDA Artifacts
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: mshqc-cuda-kaggle-T4-${{ inputs.mode }}
+          name: mshqc-cuda-kaggle-${{ inputs.mode }}
           path: kaggle_artifacts/
           if-no-files-found: warn
