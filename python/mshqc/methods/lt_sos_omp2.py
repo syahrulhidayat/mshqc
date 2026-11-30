@@ -9,11 +9,84 @@ from __future__ import annotations
 
 from typing import Callable, Optional, Tuple
 import numpy as np
-from scipy.optimize import nnls
+from scipy.optimize import lsq_linear, nnls
 
 from ..backends import active_kernels as K  
 from .kappa_omp2 import _assemble_subspace_1rdm
 from .omp_hybrid import HybridOMPResult, optimize_orbitals_rhf, optimize_orbitals_uhf
+
+
+def _solve_laplace_nnls(
+    A: np.ndarray,
+    b: np.ndarray,
+) -> Tuple[np.ndarray, np.ndarray]:
+    """Selesaikan min_{w>=0} ||A w - b||_2 dengan equilibrasi kolom + fallback lsq_linear."""
+    col_norm = np.linalg.norm(A, axis=0)
+    max_norm = float(np.max(col_norm)) if col_norm.size else 0.0
+    if max_norm <= 0.0:
+        return np.zeros(0, dtype=np.float64), np.zeros(0, dtype=np.int64)
+
+    active_idx = np.flatnonzero(col_norm > 1.0e-15 * max_norm)
+    s = col_norm[active_idx]
+    A_scaled = A[:, active_idx] / s[None, :]
+    n_act = int(active_idx.size)
+    max_iter = max(2000, 20 * n_act)
+
+    w_scaled: Optional[np.ndarray] = None
+    try:
+        w_try, _ = nnls(A_scaled, b, maxiter=max_iter)
+        if np.all(np.isfinite(w_try)):
+            w_scaled = w_try
+    except RuntimeError:
+        w_scaled = None
+
+    if w_scaled is None:
+        try:
+            res_bvls = lsq_linear(
+                A_scaled,
+                b,
+                bounds=(0.0, np.inf),
+                method="bvls",
+                tol=1.0e-12,
+                max_iter=max_iter,
+            )
+            if res_bvls.success and np.all(np.isfinite(res_bvls.x)):
+                w_scaled = np.maximum(np.asarray(res_bvls.x, dtype=np.float64), 0.0)
+        except Exception:
+            w_scaled = None
+
+    if w_scaled is None:
+        res_trf = lsq_linear(
+            A_scaled,
+            b,
+            bounds=(0.0, np.inf),
+            method="trf",
+            tol=1.0e-12,
+            max_iter=max_iter,
+        )
+        w_trf = np.maximum(np.asarray(res_trf.x, dtype=np.float64), 0.0)
+        w_trf_max = float(np.max(w_trf)) if w_trf.size else 0.0
+        sup = w_trf > 1.0e-9 * w_trf_max if w_trf_max > 0.0 else np.zeros_like(w_trf, dtype=bool)
+        if np.any(sup):
+            try:
+                w_refit, _ = nnls(
+                    A_scaled[:, sup],
+                    b,
+                    maxiter=max(1000, 20 * int(np.count_nonzero(sup))),
+                )
+                w_scaled = np.zeros_like(w_trf)
+                w_scaled[sup] = w_refit
+            except RuntimeError:
+                w_scaled = np.where(sup, w_trf, 0.0)
+        else:
+            w_scaled = w_trf
+
+    w_max = float(np.max(w_scaled)) if w_scaled.size else 0.0
+    if w_max <= 0.0:
+        return np.zeros(0, dtype=np.float64), np.zeros(0, dtype=np.int64)
+
+    keep = w_scaled > 1.0e-14 * w_max
+    return w_scaled[keep] / s[keep], active_idx[keep]
 
 
 def build_laplace_quadrature(
@@ -37,11 +110,12 @@ def build_laplace_quadrature(
     A_der = der_w * (x[:, None] ** 2) * (t_cand[None, :] * E)
     b_der = np.full_like(x, der_w)
 
-    w_raw, _ = nnls(np.vstack((A_val, A_der)), np.concatenate((b_val, b_der)))
-    keep = w_raw > 1.0e-14 * float(np.max(w_raw))
+    A = np.vstack((A_val, A_der))
+    b = np.concatenate((b_val, b_der))
+    w_act, idx_act = _solve_laplace_nnls(A, b)
 
-    weights = w_raw[keep] / d_min
-    nodes = t_cand[keep] / d_min
+    weights = w_act / d_min
+    nodes = t_cand[idx_act] / d_min
     return np.ascontiguousarray(weights, dtype=np.float64), np.ascontiguousarray(nodes, dtype=np.float64)
 
 

@@ -111,7 +111,8 @@ def test_gpu_kaggle_manual_only_and_colab_a100_notebook_valid() -> None:
     nb = json.loads(nb_path.read_text(encoding="utf-8"))
     assert nb["metadata"]["colab"]["gpuType"] == "A100"
     joined = "\n".join("".join(c.get("source", [])) for c in nb["cells"])
-    assert "mshqc_sync" in joined and "gpu_results" in joined
+    assert "mshqc_gpu_results" in joined
+    assert "mshqc_sync/gpu_results" not in joined
     assert "--mode', 'cpc_scaling'" in joined
 
 
@@ -142,4 +143,86 @@ def test_windows_heavy_benchmark_and_colab_editable_refresh_contracts() -> None:
 
     cuda_src = (ROOT / "benchmarks/kaggle_cuda_benchmark.py").read_text(encoding="utf-8")
     assert "def _refresh_editable_import_path(" in cuda_src
-    assert "_refresh_editable_import_path()\n    import mshqc" in cuda_src
+    tree = ast.parse(cuda_src)
+    main_fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "main")
+    refresh_lines = [
+        n.lineno
+        for n in ast.walk(main_fn)
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "_refresh_editable_import_path"
+    ]
+    import_lines = [
+        n.lineno
+        for n in ast.walk(main_fn)
+        if isinstance(n, ast.Import) and any(alias.name == "mshqc" for alias in n.names)
+    ]
+    assert refresh_lines and import_lines and min(refresh_lines) < min(import_lines)
+
+
+def _load_laplace_solver_namespace():
+    """Muat _solve_laplace_nnls dan build_laplace_quadrature tanpa memerlukan ekstensi C++ terkompilasi."""
+    import numpy as np
+    from scipy.optimize import lsq_linear, nnls
+    from typing import Optional, Tuple
+
+    src = (ROOT / "python/mshqc/methods/lt_sos_omp2.py").read_text(encoding="utf-8")
+    tree = ast.parse(src)
+    wanted = {"_solve_laplace_nnls", "build_laplace_quadrature"}
+    sub_body = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in wanted]
+    assert len(sub_body) == 2, "Fungsi _solve_laplace_nnls dan build_laplace_quadrature wajib ada"
+    mod_ast = ast.Module(body=sub_body, type_ignores=[])
+    ns = {
+        "np": np,
+        "nnls": nnls,
+        "lsq_linear": lsq_linear,
+        "Optional": Optional,
+        "Tuple": Tuple,
+    }
+    exec(compile(mod_ast, str(ROOT / "python/mshqc/methods/lt_sos_omp2.py"), "exec"), ns)
+    return ns
+
+
+def test_laplace_quadrature_stability_and_nnls_fallback() -> None:
+    import numpy as np
+    from scipy.optimize import lsq_linear as real_lsq_linear
+
+    ns = _load_laplace_solver_namespace()
+    build_q = ns["build_laplace_quadrature"]
+
+    regimes = [
+        (0.50, 4.0, 1.0e-7, 5.0e-6),
+        (0.45, 11.5, 1.0e-7, 5.0e-6),
+        (0.35, 35.0, 1.0e-7, 5.0e-6),
+        (0.10, 40.0, 1.0e-6, 5.0e-5),
+    ]
+    for d_min, d_max, tol_val, tol_der in regimes:
+        w, t = build_q(d_min, d_max)
+        assert 1 <= w.size <= 35
+        assert np.all(w > 0.0) and np.all(t > 0.0)
+        x_eval = np.geomspace(d_min, d_max, 120)
+        E = np.exp(-np.outer(x_eval, t))
+        err_val = float(np.max(np.abs(x_eval * (E @ w) - 1.0)))
+        err_der = float(np.max(np.abs((x_eval ** 2) * (E @ (w * t)) - 1.0)))
+        assert err_val < tol_val, f"Rel err 1/x={err_val:.2e} melebihi {tol_val:.1e} untuk [{d_min}, {d_max}]"
+        assert err_der < tol_der, f"Rel err 1/x^2={err_der:.2e} melebihi {tol_der:.1e} untuk [{d_min}, {d_max}]"
+
+    def _boom_nnls(*_args, **_kwargs):
+        raise RuntimeError("Maximum number of iterations reached.")
+
+    ns["nnls"] = _boom_nnls
+    w_bvls, t_bvls = build_q(0.45, 11.5)
+    assert 1 <= w_bvls.size <= 35
+    x_eval = np.geomspace(0.45, 11.5, 120)
+    err_bvls = float(np.max(np.abs(x_eval * (np.exp(-np.outer(x_eval, t_bvls)) @ w_bvls) - 1.0)))
+    assert err_bvls < 1.0e-7
+
+    def _trf_only_lsq(*args, **kwargs):
+        if kwargs.get("method") == "bvls":
+            raise RuntimeError("Simulated BVLS failure")
+        return real_lsq_linear(*args, **kwargs)
+
+    ns["lsq_linear"] = _trf_only_lsq
+    w_trf, t_trf = build_q(0.45, 11.5)
+    assert 1 <= w_trf.size <= 80
+    assert np.all(w_trf > 0.0) and np.all(t_trf > 0.0)
+    err_trf = float(np.max(np.abs(x_eval * (np.exp(-np.outer(x_eval, t_trf)) @ w_trf) - 1.0)))
+    assert err_trf < 1.0e-5

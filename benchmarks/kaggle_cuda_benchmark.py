@@ -59,6 +59,24 @@ def ensure_native_deps(cache_dir: Optional[Path] = None) -> None:
             print(f"[CACHE HIT] Memulihkan libcint & TBLIS dari {cache_dir} ...", flush=True)
             run_cmd(f'cp -rf "{c_inc}/"* /usr/local/include/ && cp -rf "{c_lib}/"* /usr/local/lib/ && ldconfig')
             restored = True
+        else:
+            legacy_cache = Path("/content/drive/MyDrive/mshqc_sync/gpu_results/_colab_native_cache")
+            if (
+                legacy_cache != cache_dir
+                and (legacy_cache / "lib" / "libtblis.a").exists()
+                and (legacy_cache / "lib" / "libcint.a").exists()
+                and (legacy_cache / "include").exists()
+            ):
+                print(f"[CACHE MIGRATE] Menyalin cache lama {legacy_cache} -> {cache_dir} ...", flush=True)
+                c_inc.mkdir(parents=True, exist_ok=True)
+                c_lib.mkdir(parents=True, exist_ok=True)
+                run_cmd(
+                    f'cp -rf "{legacy_cache}/include/"* "{c_inc}/" && '
+                    f'cp -rf "{legacy_cache}/lib/"* "{c_lib}/" && '
+                    f'cp -rf "{c_inc}/"* /usr/local/include/ && '
+                    f'cp -rf "{c_lib}/"* /usr/local/lib/ && ldconfig'
+                )
+                restored = True
 
     if not restored and (not Path("/usr/local/lib/libtblis.a").exists() or not Path("/usr/local/lib/libcint.a").exists()):
         ncpu = str(min(8, os.cpu_count() or 4))
@@ -158,6 +176,7 @@ def main() -> None:
     run_cmd(f"CMAKE_BUILD_PARALLEL_LEVEL={os.environ['CMAKE_BUILD_PARALLEL_LEVEL']} {py} -m pip install --no-build-isolation --no-deps -e .")
     run_cmd(f"{py} -m pytest tests/test_thin_core_stage12_polish.py -v -s")
 
+    _refresh_editable_import_path()
     import mshqc
     from mshqc.backends import enable_torch_backend, use_backend
 
