@@ -20,7 +20,7 @@ on:
 
 jobs:
   kaggle-cuda-gpu:
-    name: "CUDA FP64 Suite on Kaggle T4 (${{ inputs.mode }})"
+    name: "CUDA FP64 Suite on Kaggle GPU (${{ inputs.mode }})"
     runs-on: ubuntu-latest
     timeout-minutes: 55
 
@@ -100,7 +100,7 @@ jobs:
           (job_dir / "kernel-metadata.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
 
           launcher = "\n".join([
-              "import os, subprocess, sys",
+              "import os, shutil, subprocess, sys",
               "from pathlib import Path",
               "WORK = Path('/kaggle/working')",
               "LOG = WORK / 'kaggle_cuda_log.txt'",
@@ -121,6 +121,8 @@ jobs:
               "        raise RuntimeError(f'Exit {rc}: {cmd}')",
               "try:",
               "    LOG.write_text('', encoding='utf-8')",
+              "    if shutil.which('nvidia-smi') is None:",
+              "        raise RuntimeError('Kontainer Kaggle jatuh ke CPU-only (nvidia-smi tidak ada). Pastikan Phone Verification aktif & kuota GPU > 0, atau jalankan di Kaggle Notebook UI dengan Accelerator GPU P100.')",
               "    run('nvidia-smi')",
               "    run('rm -rf /tmp/mshqc')",
               "    run(f'git clone --branch {GIT_REF} --depth 50 {REPO_URL} /tmp/mshqc')",

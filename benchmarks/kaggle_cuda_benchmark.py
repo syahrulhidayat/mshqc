@@ -102,14 +102,18 @@ def main() -> None:
     from mshqc.backends import enable_torch_backend, use_backend
 
     # Ukur throughput FP64 GEMM 2048x2048 untuk transparansi roofline CPC
-    n_gemm = 2048
+    n_gemm = 4096
+    n_rep = 5
     a = torch.ones((n_gemm, n_gemm), dtype=torch.float64, device="cuda")
     b = torch.ones((n_gemm, n_gemm), dtype=torch.float64, device="cuda")
+    for _ in range(2):
+        _ = a @ b
     torch.cuda.synchronize()
     tg0 = time.perf_counter()
-    _ = a @ b
+    for _ in range(n_rep):
+        _ = a @ b
     torch.cuda.synchronize()
-    fp64_tflops = (2.0 * (n_gemm ** 3)) / ((time.perf_counter() - tg0) * 1e12)
+    fp64_tflops = (n_rep * 2.0 * (n_gemm ** 3)) / ((time.perf_counter() - tg0) * 1e12)
     del a, b
     torch.cuda.empty_cache()
 
@@ -155,7 +159,7 @@ def main() -> None:
 
     lines = [
         f"### mshqc v{mshqc.__version__} CUDA FP64 Benchmark ({gpu_name}, mode={args.mode})",
-        f"- **FP64 GEMM 2048 Throughput:** `{fp64_tflops:.3f} TFLOPS` | **CUDA:** `{torch.version.cuda}` | **SHA:** `{args.git_sha[:10]}`",
+        f"- **FP64 GEMM 4096 Throughput:** `{fp64_tflops:.3f} TFLOPS` | **CUDA:** `{torch.version.cuda}` | **SHA:** `{args.git_sha[:10]}`",
         "",
         "| System | Basis | Nbf | t_RHF (CPU/GPU) | t_OMP2 (CPU/GPU) | t_LT-SOS (CPU/GPU) | t_OMP3 (CPU/GPU) | Speedup OMP3 | |dE_max| | Peak VRAM (MB) |",
         "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|",
@@ -240,7 +244,7 @@ def main() -> None:
         "gpu_vram_gb": round(gpu_total_gb, 2),
         "cuda_version": torch.version.cuda,
         "torch_version": torch.__version__,
-        "fp64_gemm_2048_tflops": round(fp64_tflops, 3),
+        "fp64_gemm_4096_tflops": round(fp64_tflops, 3),
         "platform": platform.platform(),
         "records": records,
         "markdown": report_md,

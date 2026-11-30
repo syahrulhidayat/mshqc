@@ -88,9 +88,9 @@ SCALING_CASES = [
 ]
 
 H2H_CASES = [
-    ("C4H6_DZ",  "C4H6",  "cc-pVDZ", True, True),
-    ("C6H6_DZ",  "C6H6",  "cc-pVDZ", True, True),
-    ("C10H8_DZ", "C10H8", "cc-pVDZ", True, False),
+    ("C4H6_DZ", "C4H6", "cc-pVDZ", False, True),
+    ("C6H6_DZ", "C6H6", "cc-pVDZ", False, True),
+    ("C10H8_DZ", "C10H8", "cc-pVDZ", False, False),
 ]
 
 
@@ -269,19 +269,25 @@ def _worker_psi4_case(case_id: str, mol_key: str, basis: str, freeze_core: bool,
     import psi4
 
     rss_baseline = _current_rss_mb()
-    psi4.core.be_quiet()
-    psi4.set_memory("8 GB")
-    psi4.core.set_num_threads(int(os.environ.get("OMP_NUM_THREADS", "4")))
+    psi4.core.clean()
+    psi4.core.clean_options()
+    psi4.core.set_output_file("NUL" if os.name == "nt" else "/dev/null", False)
+    psi4.set_memory("4 GB")
+    psi4.set_num_threads(int(os.environ.get("OMP_NUM_THREADS", "4")))
 
-    mol = psi4.geometry(f"0 1\n{_atoms_to_xyz_str(MOLECULES[mol_key])}\nunits angstrom\nsymmetry c1\nno_reorient\nno_com\n")
+    mol = psi4.geometry(
+        f"0 1\n{_atoms_to_xyz_str(MOLECULES[mol_key])}\nunits angstrom\nsymmetry c1\nno_reorient\nno_com\n"
+    )
     aux = f"{basis.lower()}-ri"
-    psi4.set_options({
+    base_opts = {
         "basis": basis.lower(),
+        "reference": "rhf",
         "df_basis_scf": aux,
         "df_basis_mp2": aux,
         "df_basis_cc": aux,
         "scf_type": "df",
         "mp2_type": "df",
+        "mp_type": "df",
         "cc_type": "df",
         "puream": True,
         "freeze_core": "true" if freeze_core else "false",
@@ -290,24 +296,59 @@ def _worker_psi4_case(case_id: str, mol_key: str, basis: str, freeze_core: bool,
         "r_convergence": 1e-6,
         "rms_mograd_convergence": 1e-5,
         "max_mograd_convergence": 1e-4,
-    })
+        "maxiter": 200,
+        "mo_maxiter": 60,
+        "cachelevel": 2,
+        "read_scf_3index": False,
+    }
+    psi4.set_options(base_opts)
 
     t0 = time.perf_counter()
     e_rhf, wfn = psi4.energy("scf", molecule=mol, return_wfn=True)
     t_rhf = time.perf_counter() - t0
     nbf = int(wfn.basisset().nbf())
 
-    t0 = time.perf_counter()
-    e_omp2 = psi4.energy("omp2", molecule=mol)
-    t_omp2 = time.perf_counter() - t0
+    snap = {
+        "e": float(wfn.energy()),
+        "Ca": wfn.Ca().clone(),
+        "Da": wfn.Da().clone(),
+        "Fa": wfn.Fa().clone(),
+        "ea": wfn.epsilon_a().clone(),
+    }
+
+    def _restore() -> None:
+        wfn.set_energy(snap["e"])
+        wfn.Ca().copy(snap["Ca"])
+        wfn.Da().copy(snap["Da"])
+        wfn.Fa().copy(snap["Fa"])
+        wfn.epsilon_a().copy(snap["ea"])
+
+    def _run_dfocc(method_name: str) -> Tuple[float, float]:
+        psi4.core.clean()
+        _restore()
+        psi4.set_options(base_opts)
+        psi4.set_options({"scf_type": "pk", "read_scf_3index": False})
+        try:
+            ts = time.perf_counter()
+            val = float(psi4.energy(method_name, ref_wfn=wfn, molecule=mol))
+            return val, time.perf_counter() - ts
+        except Exception:
+            psi4.core.clean()
+            _restore()
+            psi4.set_options(base_opts)
+            psi4.set_options({"scf_type": "pk", "read_scf_3index": False, "hess_type": "approx_diag"})
+            ts = time.perf_counter()
+            val = float(psi4.energy(method_name, ref_wfn=wfn, molecule=mol))
+            return val, time.perf_counter() - ts
+
+    e_omp2, t_omp2 = _run_dfocc("omp2")
 
     e_omp3, t_omp3 = None, None
     if do_omp3:
-        t0 = time.perf_counter()
-        e_omp3 = psi4.energy("omp3", molecule=mol)
-        t_omp3 = time.perf_counter() - t0
+        e_omp3, t_omp3 = _run_dfocc("omp3")
 
     peak_mb = _peak_rss_mb()
+    psi4.core.clean()
     return {
         "case_id": case_id,
         "mol": mol_key,
@@ -370,13 +411,19 @@ def _worker_pyscf_case(case_id: str, mol_key: str, basis: str, freeze_core: bool
 
 
 def _spawn_worker(args_list: List[str]) -> dict:
-    proc = subprocess.run(
-        [sys.executable, __file__, *args_list],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
+    cmd = [sys.executable, __file__, *args_list]
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if proc.returncode != 0:
+        err_msg = (
+            f"Worker gagal (exit={proc.returncode}): {' '.join(cmd)}\n"
+            f"--- WORKER STDOUT (tail) ---\n{proc.stdout[-2500:]}\n"
+            f"--- WORKER STDERR (tail) ---\n{proc.stderr[-2500:]}"
+        )
+        print(err_msg, file=sys.stderr, flush=True)
+        raise RuntimeError(err_msg)
     lines = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
+    if not lines:
+        raise RuntimeError(f"Worker tidak menghasilkan JSON stdout: {' '.join(cmd)}")
     return json.loads(lines[-1])
 
 
@@ -465,26 +512,30 @@ def _run_scaling_mode(max_omp3_nbf: int, include_412bf: bool, out_json: Path, ou
 def _run_h2h_engine(engine: str, out_json: Path) -> None:
     rows = []
     for case_id, mol_key, basis, fc, do_omp3 in H2H_CASES:
+        fc_flag = "--freeze-core" if fc else "--no-freeze-core"
         if engine == "mshqc":
             cmd = [
                 "--mode", "worker-mshqc", "--case-id", case_id, "--mol-key", mol_key,
-                "--basis", basis, "--freeze-core", "--run-mp2",
+                "--basis", basis, fc_flag, "--run-mp2",
                 "--do-omp3" if do_omp3 else "--no-omp3",
             ]
         elif engine == "psi4":
             cmd = [
                 "--mode", "worker-psi4", "--case-id", case_id, "--mol-key", mol_key,
-                "--basis", basis, "--freeze-core",
+                "--basis", basis, fc_flag,
                 "--do-omp3" if do_omp3 else "--no-omp3",
             ]
         else:
             cmd = [
                 "--mode", "worker-pyscf", "--case-id", case_id, "--mol-key", mol_key,
-                "--basis", basis, "--freeze-core",
+                "--basis", basis, fc_flag,
             ]
         rec = _spawn_worker(cmd)
         rows.append(rec)
-        print(f"[H2H {engine:6s} {case_id}] Nbf={rec['nbf']} | t_RHF={rec['t_rhf']:.2f}s | PeakRSS={rec['peak_rss_mb']:.1f} MB", flush=True)
+        print(
+            f"[H2H {engine:6s} {case_id}] Nbf={rec['nbf']} | t_RHF={rec['t_rhf']:.2f}s | PeakRSS={rec['peak_rss_mb']:.1f} MB",
+            flush=True,
+        )
     out_json.write_text(json.dumps({"engine": engine, "cases": rows}, indent=2) + "\n", encoding="utf-8")
 
 
@@ -496,7 +547,7 @@ def _compare_h2h(mshqc_p: Path, psi4_p: Path, pyscf_p: Path, out_json: Path, out
     md = [
         "### Phase 2A — Head-to-Head Medium-Scale Comparison (Same Runner CPU, Isolated Peak RSS)",
         "",
-        "#### 1. `mshqc` v2.0.0 vs `Psi4` (`dfocc`, `cc-pVDZ` / `cc-pVDZ-RI`, Frozen-Core)",
+        "#### 1. `mshqc` v2.0.0 vs `Psi4` (`dfocc`, `cc-pVDZ` / `cc-pVDZ-RI`, All-Electron)",
         "| Case | Nbf | |dE_OMP2| (uHa) | t_OMP2 mshqc/Psi4 (s) | Speedup OMP2 | |dE_OMP3| (uHa) | t_OMP3 mshqc/Psi4 (s) | Speedup OMP3 | Peak RSS mshqc/Psi4 (MB) |",
         "|---|---:|---:|---|---:|---:|---|---:|---|",
     ]
@@ -530,7 +581,7 @@ def _compare_h2h(mshqc_p: Path, psi4_p: Path, pyscf_p: Path, out_json: Path, out
     if y_map:
         md += [
             "",
-            "#### 2. `mshqc` v2.0.0 vs `PySCF` (`DF-RHF` & `DF-MP2`, `cc-pVDZ` / `cc-pVDZ-RI`, Frozen-Core)",
+            "#### 2. `mshqc` v2.0.0 vs `PySCF` (`DF-RHF` & `DF-MP2`, `cc-pVDZ` / `cc-pVDZ-RI`, All-Electron)",
             "| Case | Nbf | |dE_RHF| (uHa) | |dE_MP2| (uHa) | t_RHF mshqc/PySCF (s) | t_MP2 mshqc/PySCF (s) | Peak RSS mshqc/PySCF (MB) |",
             "|---|---:|---:|---:|---|---|---|",
         ]
