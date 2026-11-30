@@ -122,3 +122,14 @@ def test_oh_fragment_bs_guess_and_omp_step_damping_contracts() -> None:
 
     omp_src = (ROOT / "python/mshqc/methods/omp_hybrid.py").read_text(encoding="utf-8")
     assert "step_scale = max(0.10, 0.5 * step_scale)" in omp_src
+
+
+def test_pyi_stub_has_eval_rmp2_energy_df_and_hybrid_wf_is_manual_selectable() -> None:
+    pyi_src = (ROOT / "python/mshqc/_mshqc.pyi").read_text(encoding="utf-8")
+    assert "def eval_rmp2_energy_df(" in pyi_src
+
+    wf_src = (ROOT / ".github/workflows/test_mshqc_hybrid.yml").read_text(encoding="utf-8")
+    assert "workflow_dispatch:" in wf_src
+    assert "\n  push:" not in wf_src
+    for key in ("run_linux:", "run_macos:", "run_windows:", "run_core_tests:", "run_bab4_mshqc:", "run_bab4_psi4:"):
+        assert key in wf_src, f"Input {key} hilang di test_mshqc_hybrid.yml"

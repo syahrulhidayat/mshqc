@@ -198,6 +198,10 @@ class kernels:
         C: np.ndarray, F_ao: np.ndarray, n_occ: int
     ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]: ...
     @staticmethod
+    def eval_rmp2_energy_df(
+        B_ov: np.ndarray, eps_occ: np.ndarray, eps_vir: np.ndarray
+    ) -> Tuple[float, float]: ...
+    @staticmethod
     def eval_rmp2_df(
         B_ov: np.ndarray, eps_occ: np.ndarray, eps_vir: np.ndarray
     ) -> Tuple[float, float, np.ndarray]: ...
