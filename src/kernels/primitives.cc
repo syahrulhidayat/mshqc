@@ -141,20 +141,25 @@ Eigen::MatrixXd build_exchange_3c_occ(
             T_batch.middleCols(static_cast<Eigen::Index>(cnt) * n_occ, n_occ).noalias() = L_P * C_occ;
             ++cnt;
             if (cnt == batch_p) {
-                K_loc.noalias() += T_batch * T_batch.transpose();
+                K_loc.selfadjointView<Eigen::Lower>().rankUpdate(T_batch);
                 cnt = 0;
             }
         }
         if (cnt > 0) {
             auto T_rem = T_batch.leftCols(static_cast<Eigen::Index>(cnt) * n_occ);
-            K_loc.noalias() += T_rem * T_rem.transpose();
+            K_loc.selfadjointView<Eigen::Lower>().rankUpdate(T_rem);
         }
     }
 
     for (int t = 0; t < max_threads; ++t) {
         K_tot.noalias() += K_tls[t];
     }
-    return 0.5 * (K_tot + K_tot.transpose());
+    for (int j = 0; j < nbf; ++j) {
+    for (int i = j + 1; i < nbf; ++i) {
+      K_tot(j, i) = K_tot(i, j);
+    }
+  }
+  return K_tot;
 }
 
 Eigen::MatrixXd build_exchange_3c_diag(
@@ -216,20 +221,25 @@ Eigen::MatrixXd build_exchange_3c_diag(
             }
             ++cnt;
             if (cnt == batch_p) {
-                K_loc.noalias() += T_batch * T_batch.transpose();
+                K_loc.selfadjointView<Eigen::Lower>().rankUpdate(T_batch);
                 cnt = 0;
             }
         }
         if (cnt > 0) {
             auto T_rem = T_batch.leftCols(static_cast<Eigen::Index>(cnt) * r);
-            K_loc.noalias() += T_rem * T_rem.transpose();
+            K_loc.selfadjointView<Eigen::Lower>().rankUpdate(T_rem);
         }
     }
 
     for (int t = 0; t < max_threads; ++t) {
         K_tot.noalias() += K_tls[t];
     }
-    return 0.5 * (K_tot + K_tot.transpose());
+    for (int j = 0; j < nbf; ++j) {
+    for (int i = j + 1; i < nbf; ++i) {
+      K_tot(j, i) = K_tot(i, j);
+    }
+  }
+  return K_tot;
 }
 
 Eigen::MatrixXd build_exchange_3c_sym(
@@ -499,6 +509,61 @@ std::tuple<Eigen::MatrixXd, Eigen::VectorXd, Eigen::MatrixXd> semicanonicalize_s
 
     Eigen::MatrixXd F_vo = C_out.rightCols(n_vir).transpose() * F_ao * C_out.leftCols(n_occ);
     return {std::move(C_out), std::move(eps), std::move(F_vo)};
+}
+
+std::pair<double, double> eval_rmp2_energy_df(
+    const Eigen::MatrixXd& B_ov,
+    const Eigen::VectorXd& eps_occ,
+    const Eigen::VectorXd& eps_vir)
+{
+  const int no = static_cast<int>(eps_occ.size());
+  const int nv = static_cast<int>(eps_vir.size());
+  if (B_ov.rows() != static_cast<Eigen::Index>(no) * nv) {
+    throw std::invalid_argument("eval_rmp2_energy_df: B_ov.rows() harus sama dengan no * nv");
+  }
+
+  double e_os = 0.0;
+  double e_ss = 0.0;
+  if (no == 0 || nv == 0 || B_ov.cols() == 0) {
+    return {0.0, 0.0};
+  }
+
+#pragma omp parallel
+  {
+    Eigen::MatrixXd I_ij(nv, nv);
+    double loc_os = 0.0;
+    double loc_ss = 0.0;
+
+#pragma omp for schedule(dynamic, 1)
+    for (int i = 0; i < no; ++i) {
+      auto B_i = B_ov.middleRows(static_cast<Eigen::Index>(i) * nv, nv);
+      for (int j = i; j < no; ++j) {
+        auto B_j = B_ov.middleRows(static_cast<Eigen::Index>(j) * nv, nv);
+        I_ij.noalias() = B_i * B_j.transpose();
+
+        const double eij = eps_occ(i) + eps_occ(j);
+        const double sym_w = (i == j) ? 1.0 : 2.0;
+
+        for (int b = 0; b < nv; ++b) {
+          const double eij_b = eij - eps_vir(b);
+          for (int a = 0; a < nv; ++a) {
+            const double denom = eij_b - eps_vir(a);
+            const double v_ab = I_ij(a, b);
+            const double t_ab = (std::abs(denom) > 1e-12) ? (v_ab / denom) : 0.0;
+            loc_os += sym_w * t_ab * v_ab;
+            loc_ss += sym_w * t_ab * (v_ab - I_ij(b, a));
+          }
+        }
+      }
+    }
+
+#pragma omp atomic
+    e_os += loc_os;
+#pragma omp atomic
+    e_ss += loc_ss;
+  }
+
+  return {e_os, e_ss};
 }
 
 std::tuple<double, double, Eigen::MatrixXd> eval_rmp2_df(

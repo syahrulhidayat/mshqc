@@ -8,6 +8,7 @@ mendukung strict frozen-core `n_frozen`) di atas kernel C++20 `mshqc.kernels`.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Optional
 import numpy as np
 
 from ..backends import active_kernels as K 
@@ -134,8 +135,10 @@ def run_df_mp2_rhf(
     n_frozen: int = 0,
     c_os: float = 1.0,
     c_ss: float = 1.0,
+    scf_energy: Optional[float] = None,
+    eps_canonical: Optional[np.ndarray] = None,
 ) -> HybridMP2Result:
-    """DF/Cholesky-RMP2 (termasuk SCS/SOS-MP2) berbasis C++20 `mshqc.kernels`."""
+    """DF/Cholesky-RMP2 (termasuk SCS/SOS-MP2) berbasis C++20 `mshqc.kernels` (streaming zero-T2)."""
     H = np.ascontiguousarray(H_core, dtype=np.float64)
     B = np.ascontiguousarray(B_ao, dtype=np.float64)
     C = np.ascontiguousarray(C0, dtype=np.float64)
@@ -143,12 +146,17 @@ def run_df_mp2_rhf(
     n_vir = nbf - n_occ
     nf = _clamp_frozen(n_frozen, n_occ)
 
-    C_occ_all = np.ascontiguousarray(C[:, :n_occ])
-    J, K_mat = K.build_jk_3c_rhf(B, C_occ_all, nbf)
-    F_ao = H + J - K_mat
-    e_scf = float(np.sum((C_occ_all @ C_occ_all.T) * (H + F_ao)) + v_nn)
+    if scf_energy is not None and eps_canonical is not None and len(eps_canonical) == nbf:
+        e_scf = float(scf_energy)
+        C_sc = C
+        eps = np.ascontiguousarray(eps_canonical, dtype=np.float64)
+    else:
+        C_occ_all = np.ascontiguousarray(C[:, :n_occ])
+        J, K_mat = K.build_jk_3c_rhf(B, C_occ_all, nbf)
+        F_ao = H + J - K_mat
+        e_scf = float(np.sum((C_occ_all @ C_occ_all.T) * (H + F_ao)) + v_nn)
+        C_sc, eps, _ = semicanonicalize_subspaces_frozen(C, F_ao, n_occ, nf)
 
-    C_sc, eps, _ = semicanonicalize_subspaces_frozen(C, F_ao, n_occ, nf)
     n_act = n_occ - nf
     if n_act <= 0 or n_vir <= 0:
         e_os, e_ss = 0.0, 0.0
@@ -156,7 +164,10 @@ def run_df_mp2_rhf(
         C_act = np.ascontiguousarray(C_sc[:, nf:n_occ])
         C_vir = np.ascontiguousarray(C_sc[:, n_occ:])
         B_ov = K.transform_3c_mo(B, C_act, C_vir, nbf)
-        e_os, e_ss, _ = K.eval_rmp2_df(B_ov, eps[nf:n_occ], eps[n_occ:])
+        if hasattr(K, "eval_rmp2_energy_df"):
+            e_os, e_ss = K.eval_rmp2_energy_df(B_ov, eps[nf:n_occ], eps[n_occ:])
+        else:
+            e_os, e_ss, _ = K.eval_rmp2_df(B_ov, eps[nf:n_occ], eps[n_occ:])
 
     e_corr = c_os * e_os + c_ss * e_ss
     return HybridMP2Result(

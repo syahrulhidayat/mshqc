@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import time
 from typing import Any, Dict, List, Optional, Tuple, Union
@@ -165,23 +166,31 @@ class MSHQCCalculator:
         salc_blocks = self._get_salc_blocks()
         v_nn = float(self.molecule.nuclear_repulsion_energy())
 
+        # Toleransi densitas/komutator terkalibrasi variasi: jaga 1e-12 tetap ketat (gradien FD4),
+        # hindari stagnasi DIIS di 1e-9 pada molekul menengah/besar (tetap ~1000x lebih ketat dari PySCF).
+        scf_dtol = (
+            self.threshold
+            if self.threshold <= 1.0e-11
+            else max(self.threshold, min(1.0e-7, 1.0e-3 * math.sqrt(self.threshold)))
+        )
+
         if ref_mode == "rhf":
             self.scf_res = run_df_rhf(
                 H_core, S_ovlp, v_nn, B_ao, self.n_alpha,
-                energy_tol=self.threshold, density_tol=self.threshold,
+                energy_tol=self.threshold, density_tol=scf_dtol,
                 level_shift=self.level_shift, P_init=P_sad, eri4=eri4_arg,
                 salc_blocks=salc_blocks,
             )
         elif ref_mode == "rohf":
             self.scf_res = run_df_rohf(
                 H_core, S_ovlp, v_nn, B_ao, self.n_alpha, self.n_beta,
-                energy_tol=self.threshold, density_tol=self.threshold,
+                energy_tol=self.threshold, density_tol=scf_dtol,
                 P_init=P_sad, eri4=eri4_arg, salc_blocks=salc_blocks,
             )
         elif ref_mode == "uhf":
             self.scf_res = run_df_uhf(
                 H_core, S_ovlp, v_nn, B_ao, self.n_alpha, self.n_beta,
-                energy_tol=self.threshold, density_tol=self.threshold,
+                energy_tol=self.threshold, density_tol=scf_dtol,
                 level_shift=self.level_shift, P_init=P_sad, eri4=eri4_arg,
                 salc_blocks=salc_blocks,
             )
@@ -242,6 +251,29 @@ class MSHQCCalculator:
                     scf_res.n_occ_alpha, scf_res.n_occ_beta, n_frozen=self.n_frozen
                 )
             return self.mp2_res
+
+        if self.reference == "rhf":
+            if scf_res is None:
+                scf_res = self.scf_res or self.run_scf()
+            if (
+                bool(getattr(scf_res, "converged", False))
+                and str(getattr(scf_res, "reference", "")).lower() == "rhf"
+                and getattr(scf_res, "orbital_energies_alpha", None) is not None
+            ):
+                from .methods.mp_hybrid import run_df_mp2_rhf
+                B_ao = self._get_ao_3index_factor(scf_res)
+                self.mp2_res = run_df_mp2_rhf(
+                    self._get_h_core(),
+                    float(self.molecule.nuclear_repulsion_energy()),
+                    B_ao,
+                    scf_res.C_alpha,
+                    scf_res.n_occ_alpha,
+                    n_frozen=self.n_frozen,
+                    scf_energy=float(scf_res.energy_total),
+                    eps_canonical=scf_res.orbital_energies_alpha,
+                )
+                return self.mp2_res
+
         key = "romp2" if self.reference == "rohf" else "mp2"
         self.mp2_res = self._dispatch_correlated(key, scf_res=scf_res)
         return self.mp2_res

@@ -71,7 +71,9 @@ void bind_kernels_module(nb::module_& parent) {
     k.def("semicanonicalize_subspaces", &kernels::semicanonicalize_subspaces,
           nb::call_guard<nb::gil_scoped_release>(), nb::arg("C"), nb::arg("F_ao"), nb::arg("n_occ"));
 
-    k.def("eval_rmp2_df", &kernels::eval_rmp2_df,
+    k.def("eval_rmp2_energy_df", &kernels::eval_rmp2_energy_df,
+        nb::call_guard<nb::gil_scoped_release>(), nb::arg("B_ov"), nb::arg("eps_occ"), nb::arg("eps_vir"));
+  k.def("eval_rmp2_df", &kernels::eval_rmp2_df,
           nb::call_guard<nb::gil_scoped_release>(), nb::arg("B_ov"), nb::arg("eps_occ"), nb::arg("eps_vir"));
     k.def("eval_omp2_1rdm_rhf", &kernels::eval_omp2_1rdm_rhf,
           nb::call_guard<nb::gil_scoped_release>(),

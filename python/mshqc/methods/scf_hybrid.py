@@ -387,12 +387,6 @@ def run_df_rhf(
         )
         if it > 2 and (strict_conv or plateau_conv):
             eps, C = _diagonalize_fock(F, X, salc_blocks=salc_blocks)
-            C_occ = np.ascontiguousarray(C[:, :n_occ])
-            J, K_mat = K.build_jk_4d_rhf(eri4, C_occ) if eri4 is not None else K.build_jk_3c_rhf(B, C_occ, nbf)
-            F = H + J - K_mat
-            P = 2.0 * (C_occ @ C_occ.T)
-            e_tot = float(0.5 * np.sum(P * (H + F)) + v_nn)
-            eps, C = _diagonalize_fock(F, X, salc_blocks=salc_blocks)
             converged = True
             break
 
@@ -527,16 +521,6 @@ def run_df_uhf(
             and err_rms <= max(density_tol, 1.0e-11)
         )
         if it > 2 and (strict_conv or plateau_conv):
-            eps_a, Ca = _diagonalize_fock(Fa, X, salc_blocks=salc_blocks)
-            eps_b, Cb = _diagonalize_fock(Fb, X, salc_blocks=salc_blocks)
-            Ca_o = np.ascontiguousarray(Ca[:, :na])
-            Cb_o = np.ascontiguousarray(Cb[:, :nb])
-            J, Ka, Kb = K.build_jk_4d_uhf(eri4, Ca_o, Cb_o) if eri4 is not None else K.build_jk_3c_uhf(B, Ca_o, Cb_o, nbf)
-            Fa = H + J - Ka
-            Fb = H + J - Kb
-            Pa = Ca_o @ Ca_o.T if na > 0 else np.zeros((nbf, nbf), dtype=np.float64)
-            Pb = Cb_o @ Cb_o.T if nb > 0 else np.zeros((nbf, nbf), dtype=np.float64)
-            e_tot = float(0.5 * (np.sum(Pa * (H + Fa)) + np.sum(Pb * (H + Fb))) + v_nn)
             eps_a, Ca = _diagonalize_fock(Fa, X, salc_blocks=salc_blocks)
             eps_b, Cb = _diagonalize_fock(Fb, X, salc_blocks=salc_blocks)
             converged = True

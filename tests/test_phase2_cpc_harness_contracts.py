@@ -82,3 +82,17 @@ def test_lt_sos_z1_uses_aux_chunking_and_omp_frees_mo_blocks() -> None:
     assert "B_oo = B_ov = B_vv = None" in omp_src
     cmake_src = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
     assert "if(NOT OpenMP_ROOT AND DEFINED ENV{OpenMP_ROOT}" in cmake_src
+
+
+def test_phase2_windows_compat_and_speed_contracts() -> None:
+    phys_src = (ROOT / "repro_cpc/run_phase2_physics_cases.py").read_text(encoding="utf-8")
+    assert "calc.mol." not in phys_src
+    assert "calc.molecule.n_atoms()" in phys_src
+
+    scale_src = (ROOT / "repro_cpc/run_phase2_scaling.py").read_text(encoding="utf-8")
+    assert "except ImportError:\n    resource = None" in scale_src
+    assert "def _win_rss_mb(" in scale_src
+
+    prim_cc = (ROOT / "src/kernels/primitives.cc").read_text(encoding="utf-8")
+    assert "selfadjointView<Eigen::Lower>().rankUpdate(T_batch)" in prim_cc
+    assert "eval_rmp2_energy_df(" in prim_cc

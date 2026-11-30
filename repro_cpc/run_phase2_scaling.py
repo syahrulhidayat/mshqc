@@ -18,7 +18,10 @@ import json
 import math
 import os
 import platform
-import resource
+try:
+    import resource
+except ImportError:
+    resource = None
 import subprocess
 import sys
 import time
@@ -94,6 +97,35 @@ H2H_CASES = [
 ]
 
 
+def _win_rss_mb() -> Tuple[float, float]:
+    import ctypes
+    from ctypes import wintypes
+
+    class PROCESS_MEMORY_COUNTERS(ctypes.Structure):
+        _fields_ = [
+            ("cb", wintypes.DWORD),
+            ("PageFaultCount", wintypes.DWORD),
+            ("PeakWorkingSetSize", ctypes.c_size_t),
+            ("WorkingSetSize", ctypes.c_size_t),
+            ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+            ("PagefileUsage", ctypes.c_size_t),
+            ("PeakPagefileUsage", ctypes.c_size_t),
+        ]
+
+    counters = PROCESS_MEMORY_COUNTERS()
+    counters.cb = ctypes.sizeof(PROCESS_MEMORY_COUNTERS)
+    hproc = ctypes.windll.kernel32.GetCurrentProcess()
+    if ctypes.windll.psapi.GetProcessMemoryInfo(hproc, ctypes.byref(counters), counters.cb):
+        return (
+            float(counters.WorkingSetSize) / (1024.0 * 1024.0),
+            float(counters.PeakWorkingSetSize) / (1024.0 * 1024.0),
+        )
+    return 0.0, 0.0
+
+
 def _peak_rss_mb() -> float:
     if sys.platform.startswith("linux"):
         try:
@@ -103,8 +135,12 @@ def _peak_rss_mb() -> float:
                         return float(line.split()[1]) / 1024.0
         except OSError:
             pass
-    rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    return float(rss) / (1024.0 * 1024.0 if sys.platform == "darwin" else 1024.0)
+    if resource is not None:
+        rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        return float(rss) / (1024.0 * 1024.0 if sys.platform == "darwin" else 1024.0)
+    if sys.platform == "win32":
+        return _win_rss_mb()[1]
+    return 0.0
 
 
 def _current_rss_mb() -> float:
@@ -116,6 +152,8 @@ def _current_rss_mb() -> float:
                         return float(line.split()[1]) / 1024.0
         except OSError:
             pass
+    if sys.platform == "win32":
+        return _win_rss_mb()[0]
     return _peak_rss_mb()
 
 

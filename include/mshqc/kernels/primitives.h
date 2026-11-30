@@ -111,6 +111,11 @@ std::tuple<Eigen::MatrixXd, Eigen::VectorXd, Eigen::MatrixXd> semicanonicalize_s
     const Eigen::MatrixXd& F_ao,
     int n_occ);
 
+std::pair<double, double> eval_rmp2_energy_df(
+    const Eigen::MatrixXd& B_ov,
+    const Eigen::VectorXd& eps_occ,
+    const Eigen::VectorXd& eps_vir);
+
 std::tuple<double, double, Eigen::MatrixXd> eval_rmp2_df(
     const Eigen::MatrixXd& B_ov,
     const Eigen::VectorXd& eps_occ,

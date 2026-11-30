@@ -103,7 +103,7 @@ def run_h2o_symmetric_stretch() -> List[dict]:
 def _run_uhf_lowest_state(calc) -> Any:
     """Jalankan UHF standar (SAD) dan uji broken-symmetry berbasis polarisasi-spin atomik (O alpha / H beta); pilih energi terendah."""
     scf_std = calc.run_scf()
-    if calc.n_beta <= 0 or calc.mol.n_atoms() < 2:
+    if calc.n_beta <= 0 or calc.molecule.n_atoms() < 2:
         return scf_std
     try:
         from scipy.linalg import eigh
@@ -111,7 +111,7 @@ def _run_uhf_lowest_state(calc) -> Any:
         H = calc._get_h_core()
         S = calc._get_s_ovlp()
         B = calc._get_ao_3index_factor(None)
-        v_nn = float(calc.mol.nuclear_repulsion_energy())
+        v_nn = float(calc.molecule.nuclear_repulsion_energy())
         na, nb = int(calc.n_alpha), int(calc.n_beta)
 
         evals_s, evecs_s = eigh(0.5 * (S + S.T))
