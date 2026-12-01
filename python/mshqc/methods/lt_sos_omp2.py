@@ -217,14 +217,17 @@ def _assemble_lt_1rdm_and_zvec(
     del Bov_v, Xd_v
 
     # Chunked Z1 over auxiliary blocks (64 aux) to avoid duplicating full O(V^2 * N_aux) B_vv array
-    Z1 = np.zeros((nv, no), dtype=np.float64)
-    aux_blk = 64
-    for p0 in range(0, n_aux, aux_blk):
-        p1 = min(p0 + aux_blk, n_aux)
-        bs = p1 - p0
-        b_blk = B_vv[:, p0:p1].T.reshape(bs, nv, nv).transpose(1, 0, 2).reshape(nv, bs * nv)
-        x_blk = Xc_3d[p0:p1].transpose(0, 2, 1).reshape(bs * nv, no)
-        Z1 += b_blk @ x_blk
+    if hasattr(K, "contract_bvv_x_z1"):
+        Z1 = K.contract_bvv_x_z1(B_vv, X_conn, no, nv)
+    else:
+        Z1 = np.zeros((nv, no), dtype=np.float64)
+        aux_blk = 64
+        for p0 in range(0, n_aux, aux_blk):
+            p1 = min(p0 + aux_blk, n_aux)
+            bs = p1 - p0
+            b_blk = B_vv[:, p0:p1].T.reshape(bs, nv, nv).transpose(1, 0, 2).reshape(nv, bs * nv)
+            x_blk = Xc_3d[p0:p1].transpose(0, 2, 1).reshape(bs * nv, no)
+            Z1 += b_blk @ x_blk
 
     Boo_3d = B_oo.T.reshape(n_aux, no, no)
     Z2 = Xc_v @ Boo_3d.reshape(n_aux * no, no)

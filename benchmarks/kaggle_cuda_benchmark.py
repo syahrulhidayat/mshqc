@@ -145,6 +145,7 @@ def main() -> None:
     parser.add_argument("--out-dir", default="/kaggle/working")
     parser.add_argument("--deps-cache-dir", default="", help="Folder cache opsional (mis. Google Drive) untuk libcint/TBLIS")
     parser.add_argument("--git-sha", default=os.environ.get("MSHQC_GIT_SHA", "local"))
+    parser.add_argument("--require-gpu", default="", help="Wajibkan nama GPU mengandung substring ini (mis. A100)")
     args = parser.parse_args()
 
     provider = _detect_provider(args.provider)
@@ -162,6 +163,17 @@ def main() -> None:
 
     if shutil.which("nvidia-smi") is None:
         raise SystemExit("CUDA GPU tidak terdeteksi (nvidia-smi tidak tersedia). Aktifkan GPU runtime terlebih dahulu.")
+
+    if args.require_gpu.strip():
+        smi_gpu = subprocess.check_output(
+            ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"],
+            text=True,
+        ).strip()
+        if args.require_gpu.strip().lower() not in smi_gpu.lower():
+            raise SystemExit(
+                f"GPU terdeteksi ({smi_gpu}) tidak cocok dengan --require-gpu={args.require_gpu!r}. "
+                "Klik Runtime -> Disconnect and delete runtime lalu pilih A100 GPU."
+            )
 
     ensure_native_deps(cache_dir=cache_dir)
     os.environ["MSHQC_BASIS_PATH"] = str(Path("data/basis").resolve())

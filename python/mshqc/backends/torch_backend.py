@@ -247,6 +247,138 @@ class TorchKernelBackend:
         T2_mat = T2.permute(3, 2, 0, 1).reshape(nv * nv, no * no)
         return e_os, e_ss, self._to_np(T2_mat)
 
+    def _contract_bvv_x_z1_t(self, B_vv: np.ndarray, X_all_t, no: int, nv: int):
+        torch = self._torch
+        n_aux = int(B_vv.shape[1])
+        Z1 = torch.zeros((nv, no), dtype=torch.float64, device=self.device)
+        if no <= 0 or nv <= 0 or n_aux <= 0:
+            return Z1
+        X3 = X_all_t.reshape(no, nv, n_aux)
+        bytes_per_p = max(1, nv * nv * 8)
+        p_blk = max(1, min(n_aux, int(self._max_chunk_bytes // bytes_per_p)))
+        for p0 in range(0, n_aux, p_blk):
+            p1 = min(n_aux, p0 + p_blk)
+            bs = p1 - p0
+            b_blk = self._to_t(B_vv[:, p0:p1]).T.contiguous().reshape(bs, nv, nv)
+            b_mat = b_blk.permute(2, 0, 1).reshape(nv, bs * nv)
+            x_mat = X3[:, :, p0:p1].permute(2, 1, 0).reshape(bs * nv, no)
+            Z1.add_(b_mat @ x_mat)
+            del b_blk, b_mat, x_mat
+        return Z1
+
+    def contract_bvv_x_z1(
+        self, B_vv: np.ndarray, X_conn: np.ndarray, n_occ: int, n_vir: int
+    ) -> np.ndarray:
+        """Kontraksi Z1(c, i) = sum_{P,a} B_vv(c, a, P) * X_conn(i, a, P) chunked di GPU FP64."""
+        no, nv = int(n_occ), int(n_vir)
+        if no <= 0 or nv <= 0 or B_vv.shape[1] == 0:
+            return np.zeros((nv, no), dtype=np.float64)
+        X_t = self._to_t(X_conn)
+        Z1 = self._contract_bvv_x_z1_t(B_vv, X_t, no, nv)
+        return self._to_np(Z1)
+
+    def eval_omp2_1rdm_rhf(
+        self,
+        T2: np.ndarray,
+        n_occ: int,
+        n_vir: int,
+        c_os: float = 1.0,
+        c_ss: float = 1.0,
+    ) -> Tuple[np.ndarray, np.ndarray]:
+        """Hitung 1-RDM korelasi (gamma_oo, gamma_vv) OMP2/SCS/SOS RHF di GPU FP64."""
+        torch = self._torch
+        no, nv = int(n_occ), int(n_vir)
+        if no <= 0 or nv <= 0:
+            return np.zeros((no, no), dtype=np.float64), np.zeros((nv, nv), dtype=np.float64)
+
+        T4 = self._to_t(T2).reshape(nv, nv, no, no).permute(2, 3, 1, 0).contiguous()
+        c_same = float(c_os) + float(c_ss)
+        Te4 = (c_same * T4 - float(c_ss) * T4.transpose(2, 3)).contiguous()
+
+        G_oo = -(T4.reshape(no, -1) @ Te4.reshape(no, -1).T)
+        G_vv = torch.zeros((nv, nv), dtype=torch.float64, device=self.device)
+        slice_bytes = max(1, no * nv * nv * 8)
+        bi = max(1, min(no, int(self._max_chunk_bytes // (2 * slice_bytes))))
+        for i0 in range(0, no, bi):
+            i1 = min(no, i0 + bi)
+            Tm = T4[i0:i1].permute(2, 0, 1, 3).reshape(nv, -1)
+            Tem = Te4[i0:i1].permute(2, 0, 1, 3).reshape(nv, -1)
+            G_vv.add_(Tm @ Tem.T)
+            del Tm, Tem
+
+        return self._to_np(0.5 * (G_oo + G_oo.T)), self._to_np(0.5 * (G_vv + G_vv.T))
+
+    def eval_omp2_zvec_rhf_df(
+        self,
+        T2: np.ndarray,
+        B_oo: np.ndarray,
+        B_ov: np.ndarray,
+        B_vv: np.ndarray,
+        n_occ: int,
+        n_vir: int,
+        c_os: float = 1.0,
+        c_ss: float = 1.0,
+    ) -> np.ndarray:
+        """Hitung Z-vektor DF-OMP2/SCS/SOS RHF di GPU FP64 dengan chunking B_vv aman VRAM."""
+        torch = self._torch
+        no, nv = int(n_occ), int(n_vir)
+        n_aux = int(B_ov.shape[1])
+        if no <= 0 or nv <= 0 or n_aux <= 0:
+            return np.zeros((nv, no), dtype=np.float64)
+
+        T4 = self._to_t(T2).reshape(nv, nv, no, no).permute(2, 3, 1, 0).contiguous()
+        c_same = float(c_os) + float(c_ss)
+        Te4 = c_same * T4 - float(c_ss) * T4.transpose(2, 3)
+        del T4
+
+        B_ov_t = self._to_t(B_ov)
+        X_all = Te4.permute(0, 2, 1, 3).reshape(no * nv, no * nv) @ B_ov_t
+        del Te4, B_ov_t
+
+        Z1 = self._contract_bvv_x_z1_t(B_vv, X_all, no, nv)
+        B_oo_t = self._to_t(B_oo)
+        X_a_Pi = X_all.reshape(no, nv, n_aux).permute(1, 2, 0).reshape(nv, n_aux * no)
+        Boo_Pi_k = B_oo_t.T.contiguous().reshape(n_aux, no, no).permute(0, 2, 1).reshape(n_aux * no, no)
+        Z2 = X_a_Pi @ Boo_Pi_k
+        return self._to_np(Z1 - Z2)
+
+    def eval_omp3_1rdm_rhf(
+        self,
+        T2: np.ndarray,
+        L2: np.ndarray,
+        n_occ: int,
+        n_vir: int,
+    ) -> Tuple[np.ndarray, np.ndarray]:
+        """Hitung 1-RDM korelasi (gamma_oo, gamma_vv) OMP3/OMP2.5 RHF di GPU FP64."""
+        torch = self._torch
+        no, nv = int(n_occ), int(n_vir)
+        if no <= 0 or nv <= 0:
+            return np.zeros((no, no), dtype=np.float64), np.zeros((nv, nv), dtype=np.float64)
+
+        T4 = self._to_t(T2).reshape(nv, nv, no, no).permute(2, 3, 1, 0).contiguous()
+        L4 = self._to_t(L2).reshape(nv, nv, no, no).permute(2, 3, 1, 0).contiguous()
+        Tt4 = (2.0 * T4 - T4.transpose(2, 3)).contiguous()
+        Sum4 = (Tt4 + (2.0 * L4 - L4.transpose(2, 3))).contiguous()
+
+        G_oo = -(
+            T4.reshape(no, -1) @ Sum4.reshape(no, -1).T
+            + L4.reshape(no, -1) @ Tt4.reshape(no, -1).T
+        )
+        G_vv = torch.zeros((nv, nv), dtype=torch.float64, device=self.device)
+        slice_bytes = max(1, no * nv * nv * 8)
+        bi = max(1, min(no, int(self._max_chunk_bytes // (4 * slice_bytes))))
+        for i0 in range(0, no, bi):
+            i1 = min(no, i0 + bi)
+            Tm = T4[i0:i1].permute(2, 0, 1, 3).reshape(nv, -1)
+            Sm = Sum4[i0:i1].permute(2, 0, 1, 3).reshape(nv, -1)
+            Lm = L4[i0:i1].permute(2, 0, 1, 3).reshape(nv, -1)
+            Ttm = Tt4[i0:i1].permute(2, 0, 1, 3).reshape(nv, -1)
+            G_vv.add_(Tm @ Sm.T)
+            G_vv.add_(Lm @ Ttm.T)
+            del Tm, Sm, Lm, Ttm
+
+        return self._to_np(0.5 * (G_oo + G_oo.T)), self._to_np(0.5 * (G_vv + G_vv.T))
+
     def eval_pp_ladder_rhf_df(
         self, T2: np.ndarray, B_vv: np.ndarray, n_occ: int, n_vir: int
     ) -> np.ndarray:

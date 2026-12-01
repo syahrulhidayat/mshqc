@@ -296,3 +296,86 @@ def test_torch_backend_hardening_and_cuda_import_order_contracts() -> None:
         J2_np, _ = np_b.build_jk_3c_rhf(L_packed_2, C_occ, nbf)
         J2_th, _ = th_b.build_jk_3c_rhf(L_packed_2, C_occ, nbf)
         assert np.allclose(J2_np, J2_th, atol=1.0e-11)
+
+
+def test_torch_backend_omp2_omp3_ltsos_gpu_kernels_and_a100_lock() -> None:
+    import importlib.util
+    import json
+    import numpy as np
+
+    tb_src = (ROOT / "python/mshqc/backends/torch_backend.py").read_text(encoding="utf-8")
+    for sym in (
+        "def eval_omp2_1rdm_rhf(",
+        "def eval_omp2_zvec_rhf_df(",
+        "def eval_omp3_1rdm_rhf(",
+        "def contract_bvv_x_z1(",
+    ):
+        assert sym in tb_src, f"Simbol {sym} hilang di torch_backend.py"
+
+    lt_src = (ROOT / "python/mshqc/methods/lt_sos_omp2.py").read_text(encoding="utf-8")
+    assert 'hasattr(K, "contract_bvv_x_z1")' in lt_src
+
+    cuda_src = (ROOT / "benchmarks/kaggle_cuda_benchmark.py").read_text(encoding="utf-8")
+    assert '"--require-gpu"' in cuda_src
+
+    nb = json.loads((ROOT / "notebooks/colab_a100_cpc_benchmark.ipynb").read_text(encoding="utf-8"))
+    joined = "\n".join("".join(c.get("source", [])) for c in nb["cells"])
+    assert "REQUIRE_A100 = True" in joined
+    assert "'--require-gpu', 'A100'" in joined
+
+    if importlib.util.find_spec("torch") is not None:
+        from mshqc.backends.torch_backend import TorchKernelBackend
+
+        rng = np.random.default_rng(123)
+        no, nv, n_aux = 4, 8, 20
+        T4 = rng.standard_normal((no, no, nv, nv))
+        T4 = 0.5 * (T4 + T4.transpose(1, 0, 3, 2))
+        L4 = rng.standard_normal((no, no, nv, nv))
+        L4 = 0.5 * (L4 + L4.transpose(1, 0, 3, 2))
+
+        T2_mat = np.ascontiguousarray(T4.transpose(3, 2, 0, 1).reshape(nv * nv, no * no))
+        L2_mat = np.ascontiguousarray(L4.transpose(3, 2, 0, 1).reshape(nv * nv, no * no))
+
+        Boo3 = rng.standard_normal((n_aux, no, no))
+        Boo3 = 0.5 * (Boo3 + Boo3.transpose(0, 2, 1))
+        B_oo = np.ascontiguousarray(Boo3.reshape(n_aux, no * no).T)
+
+        Bov3 = rng.standard_normal((no, nv, n_aux))
+        B_ov = np.ascontiguousarray(Bov3.reshape(no * nv, n_aux))
+
+        Bvv3 = rng.standard_normal((n_aux, nv, nv))
+        Bvv3 = 0.5 * (Bvv3 + Bvv3.transpose(0, 2, 1))
+        B_vv = np.ascontiguousarray(Bvv3.reshape(n_aux, nv * nv).T)
+
+        th_b = TorchKernelBackend(device="cpu", fallback_to_cpp=False)
+
+        for c_os, c_ss in ((1.0, 1.0), (1.2, 1.0 / 3.0), (1.3, 0.0)):
+            Te4 = (c_os + c_ss) * T4 - c_ss * T4.transpose(0, 1, 3, 2)
+            goo_ref = -np.einsum("ikab,jkab->ij", T4, Te4)
+            goo_ref = 0.5 * (goo_ref + goo_ref.T)
+            gvv_ref = np.einsum("ijab,ijcb->ac", T4, Te4)
+            gvv_ref = 0.5 * (gvv_ref + gvv_ref.T)
+
+            goo_th, gvv_th = th_b.eval_omp2_1rdm_rhf(T2_mat, no, nv, c_os=c_os, c_ss=c_ss)
+            assert np.allclose(goo_th, goo_ref, atol=1.0e-11)
+            assert np.allclose(gvv_th, gvv_ref, atol=1.0e-11)
+
+            X3_ref = np.einsum("ijab,jbP->iaP", Te4, Bov3)
+            Z1_ref = np.einsum("Pca,iaP->ci", Bvv3, X3_ref)
+            Z2_ref = np.einsum("iaP,Pik->ak", X3_ref, Boo3)
+            Z_th = th_b.eval_omp2_zvec_rhf_df(T2_mat, B_oo, B_ov, B_vv, no, nv, c_os=c_os, c_ss=c_ss)
+            assert np.allclose(Z_th, Z1_ref - Z2_ref, atol=1.0e-11)
+
+            Z1_th = th_b.contract_bvv_x_z1(B_vv, np.ascontiguousarray(X3_ref.reshape(no * nv, n_aux)), no, nv)
+            assert np.allclose(Z1_th, Z1_ref, atol=1.0e-11)
+
+        Tt4 = 2.0 * T4 - T4.transpose(0, 1, 3, 2)
+        Sum4 = Tt4 + (2.0 * L4 - L4.transpose(0, 1, 3, 2))
+        goo3_ref = -(np.einsum("ikab,jkab->ij", T4, Sum4) + np.einsum("ikab,jkab->ij", L4, Tt4))
+        goo3_ref = 0.5 * (goo3_ref + goo3_ref.T)
+        gvv3_ref = np.einsum("ijab,ijcb->ac", T4, Sum4) + np.einsum("ijab,ijcb->ac", L4, Tt4)
+        gvv3_ref = 0.5 * (gvv3_ref + gvv3_ref.T)
+
+        goo3_th, gvv3_th = th_b.eval_omp3_1rdm_rhf(T2_mat, L2_mat, no, nv)
+        assert np.allclose(goo3_th, goo3_ref, atol=1.0e-11)
+        assert np.allclose(gvv3_th, gvv3_ref, atol=1.0e-11)
