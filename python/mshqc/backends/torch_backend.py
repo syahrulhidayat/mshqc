@@ -57,10 +57,16 @@ class TorchKernelBackend:
         return np.ascontiguousarray(tensor.detach().cpu().numpy(), dtype=np.float64)
 
     def _get_b3_gpu(self, L_mat: np.ndarray, nbf: int):
-        """Unpack & cache B3 berdimensi (n_aux, nbf, nbf) di VRAM berdasarkan pointer+shape."""
+        """Unpack & cache B3 berdimensi (n_aux, nbf, nbf) di VRAM dengan fingerprint anti-stale."""
         torch = self._torch
         arr = np.asarray(L_mat, dtype=np.float64)
-        key = (int(arr.__array_interface__["data"][0]), arr.shape, int(nbf))
+        n_elem = int(arr.size)
+        sig = (
+            (float(arr.flat[0]), float(arr.flat[n_elem // 2]), float(arr.flat[-1]))
+            if n_elem > 0
+            else ()
+        )
+        key = (int(arr.__array_interface__["data"][0]), arr.shape, int(nbf), sig)
         if key in self._b3_cache:
             self._b3_cache.move_to_end(key)
             return self._b3_cache[key]
@@ -68,7 +74,7 @@ class TorchKernelBackend:
         n_aux = arr.shape[1]
         L_t = self._to_t(arr)
         if arr.shape[0] == nbf * nbf:
-            B3 = L_t.T.reshape(n_aux, nbf, nbf).contiguous()
+            B3 = L_t.T.contiguous().reshape(n_aux, nbf, nbf)
         else:
             if nbf not in self._tri_idx_cache:
                 rows, cols = np.tril_indices(nbf)
@@ -78,7 +84,7 @@ class TorchKernelBackend:
                 )
             rows_t, cols_t = self._tri_idx_cache[nbf]
             B3 = torch.zeros((n_aux, nbf, nbf), dtype=torch.float64, device=self.device)
-            Lt = L_t.T  # (n_aux, n_tri)
+            Lt = L_t.T.contiguous()
             B3[:, rows_t, cols_t] = Lt
             B3[:, cols_t, rows_t] = Lt
 
@@ -106,6 +112,20 @@ class TorchKernelBackend:
         B3 = self._get_b3_gpu(L_mat, nbf)
         C_t = self._to_t(C_occ)
         T = torch.matmul(B3, C_t)
+        T_mat = T.permute(1, 0, 2).reshape(nbf, -1)
+        K = T_mat @ T_mat.T
+        return self._to_np(0.5 * (K + K.T))
+
+    def build_exchange_3c_diag(self, L_mat: np.ndarray, d_diag: np.ndarray, nbf: int) -> np.ndarray:
+        torch = self._torch
+        d_arr = np.asarray(d_diag, dtype=np.float64).reshape(-1)
+        nz = np.flatnonzero(d_arr > 1.0e-12)
+        if nz.size == 0 or L_mat.shape[1] == 0:
+            return np.zeros((nbf, nbf), dtype=np.float64)
+        B3 = self._get_b3_gpu(L_mat, nbf)
+        idx_t = torch.as_tensor(nz, dtype=torch.long, device=self.device)
+        w_t = torch.as_tensor(np.sqrt(d_arr[nz]), dtype=torch.float64, device=self.device)
+        T = B3.index_select(2, idx_t) * w_t.view(1, 1, -1)
         T_mat = T.permute(1, 0, 2).reshape(nbf, -1)
         K = T_mat @ T_mat.T
         return self._to_np(0.5 * (K + K.T))
@@ -161,11 +181,50 @@ class TorchKernelBackend:
     def transform_3c_mo_blocks(
         self, L_mat: np.ndarray, C_occ: np.ndarray, C_vir: np.ndarray, nbf: int
     ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-        return (
-            self.transform_3c_mo(L_mat, C_occ, C_occ, nbf),
-            self.transform_3c_mo(L_mat, C_occ, C_vir, nbf),
-            self.transform_3c_mo(L_mat, C_vir, C_vir, nbf),
-        )
+        torch = self._torch
+        B3 = self._get_b3_gpu(L_mat, nbf)
+        n_aux = int(B3.shape[0])
+        no, nv = int(C_occ.shape[1]), int(C_vir.shape[1])
+        Co_t = self._to_t(C_occ)
+        Cv_t = self._to_t(C_vir)
+
+        if no > 0 and n_aux > 0:
+            half_o = torch.matmul(B3, Co_t)
+            B_oo = self._to_np(
+                torch.matmul(Co_t.T.unsqueeze(0), half_o).permute(1, 2, 0).reshape(no * no, n_aux)
+            )
+            if nv > 0:
+                B_ov = self._to_np(
+                    torch.matmul(Cv_t.T.unsqueeze(0), half_o).permute(2, 1, 0).reshape(no * nv, n_aux)
+                )
+            else:
+                B_ov = np.zeros((0, n_aux), dtype=np.float64)
+            del half_o
+        else:
+            B_oo = np.zeros((no * no, n_aux), dtype=np.float64)
+            B_ov = np.zeros((no * nv, n_aux), dtype=np.float64)
+
+        if nv > 0 and n_aux > 0:
+            bytes_per_p = max(1, (nbf * nv + nv * nv) * 8)
+            p_blk = max(1, min(n_aux, int(self._max_chunk_bytes // bytes_per_p)))
+            if p_blk >= n_aux:
+                half_v = torch.matmul(B3, Cv_t)
+                B_vv = self._to_np(
+                    torch.matmul(Cv_t.T.unsqueeze(0), half_v).permute(1, 2, 0).reshape(nv * nv, n_aux)
+                )
+                del half_v
+            else:
+                B_vv = np.empty((nv * nv, n_aux), dtype=np.float64)
+                for p0 in range(0, n_aux, p_blk):
+                    p1 = min(n_aux, p0 + p_blk)
+                    hv = torch.matmul(B3[p0:p1], Cv_t)
+                    b_blk = torch.matmul(Cv_t.T.unsqueeze(0), hv).permute(1, 2, 0).reshape(nv * nv, p1 - p0)
+                    B_vv[:, p0:p1] = self._to_np(b_blk)
+                    del hv, b_blk
+        else:
+            B_vv = np.zeros((nv * nv, n_aux), dtype=np.float64)
+
+        return B_oo, B_ov, B_vv
 
     def eval_rmp2_df(
         self, B_ov: np.ndarray, eps_occ: np.ndarray, eps_vir: np.ndarray
@@ -318,20 +377,23 @@ class TorchKernelBackend:
         w_arr = np.asarray(weights, dtype=np.float64)
         t_arr = np.asarray(nodes, dtype=np.float64)
 
-        e_sum = 0.0
+        e_sum_t = torch.zeros((), dtype=torch.float64, device=self.device)
         X_conn = torch.zeros_like(B_t)
         X_deriv = torch.zeros_like(B_t)
+        c_os_f = float(c_os)
 
         for wq, tq in zip(w_arr, t_arr):
-            eh = torch.exp((-0.5 * float(tq)) * d_t).unsqueeze(1)
+            wq_f = float(wq)
+            tq_f = float(tq)
+            eh = torch.exp((-0.5 * tq_f) * d_t).unsqueeze(1)
             Bw = B_t * eh
             Xq = Bw.T @ Bw
-            e_sum += float(wq) * float(torch.sum(Xq * Xq).item())
+            e_sum_t.add_(torch.sum(Xq * Xq), alpha=wq_f)
             Yq = (Bw @ Xq) * eh
-            X_conn.add_(Yq, alpha=-float(c_os * wq))
-            X_deriv.add_(Yq, alpha=-float(c_os * wq * tq))
+            X_conn.add_(Yq, alpha=-(c_os_f * wq_f))
+            X_deriv.add_(Yq, alpha=-(c_os_f * wq_f * tq_f))
 
-        return -float(c_os) * e_sum, self._to_np(X_conn), self._to_np(X_deriv)
+        return -c_os_f * float(e_sum_t.item()), self._to_np(X_conn), self._to_np(X_deriv)
 
     def eval_lt_sos_intermediates_uhf_df(
         self,
@@ -352,29 +414,32 @@ class TorchKernelBackend:
         w_arr = np.asarray(weights, dtype=np.float64)
         t_arr = np.asarray(nodes, dtype=np.float64)
 
-        e_sum = 0.0
+        e_sum_t = torch.zeros((), dtype=torch.float64, device=self.device)
         Xca = torch.zeros_like(Ba)
         Xda = torch.zeros_like(Ba)
         Xcb = torch.zeros_like(Bb)
         Xdb = torch.zeros_like(Bb)
+        c_os_f = float(c_os)
 
         for wq, tq in zip(w_arr, t_arr):
-            ea = torch.exp((-0.5 * float(tq)) * da_t).unsqueeze(1)
-            eb = torch.exp((-0.5 * float(tq)) * db_t).unsqueeze(1)
+            wq_f = float(wq)
+            tq_f = float(tq)
+            ea = torch.exp((-0.5 * tq_f) * da_t).unsqueeze(1)
+            eb = torch.exp((-0.5 * tq_f) * db_t).unsqueeze(1)
             Baw = Ba * ea
             Bbw = Bb * eb
             Xa = Baw.T @ Baw
             Xb = Bbw.T @ Bbw
-            e_sum += float(wq) * float(torch.sum(Xa * Xb).item())
+            e_sum_t.add_(torch.sum(Xa * Xb), alpha=wq_f)
             Ya = (Baw @ Xb) * ea
             Yb = (Bbw @ Xa) * eb
-            Xca.add_(Ya, alpha=-float(c_os * wq))
-            Xda.add_(Ya, alpha=-float(c_os * wq * tq))
-            Xcb.add_(Yb, alpha=-float(c_os * wq))
-            Xdb.add_(Yb, alpha=-float(c_os * wq * tq))
+            Xca.add_(Ya, alpha=-(c_os_f * wq_f))
+            Xda.add_(Ya, alpha=-(c_os_f * wq_f * tq_f))
+            Xcb.add_(Yb, alpha=-(c_os_f * wq_f))
+            Xdb.add_(Yb, alpha=-(c_os_f * wq_f * tq_f))
 
         return (
-            -float(c_os) * e_sum,
+            -c_os_f * float(e_sum_t.item()),
             self._to_np(Xca),
             self._to_np(Xda),
             self._to_np(Xcb),

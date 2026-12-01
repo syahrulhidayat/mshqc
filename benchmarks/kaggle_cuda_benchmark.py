@@ -152,21 +152,16 @@ def main() -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     cache_dir = Path(args.deps_cache_dir) if args.deps_cache_dir.strip() else None
 
-    import torch  # type: ignore
-
-    if not torch.cuda.is_available():
-        raise SystemExit("CUDA GPU tidak terdeteksi. Aktifkan Runtime -> Change runtime type -> A100 GPU (Colab) atau GPU (Kaggle).")
-
     n_thr = str(max(1, int(args.cpu_threads)))
     os.environ["OMP_NUM_THREADS"] = n_thr
     os.environ["TBLIS_NUM_THREADS"] = n_thr
     os.environ["OPENBLAS_NUM_THREADS"] = "1"
     os.environ["MKL_NUM_THREADS"] = "1"
+    os.environ["OMP_MAX_ACTIVE_LEVELS"] = "1"
     os.environ["CMAKE_BUILD_PARALLEL_LEVEL"] = str(min(8, os.cpu_count() or 4))
 
-    gpu_name = torch.cuda.get_device_name(0)
-    gpu_total_gb = torch.cuda.get_device_properties(0).total_memory / (1024.0 ** 3)
-    print(f"=== [{provider}] GPU Info: {gpu_name} ({gpu_total_gb:.1f} GB, CUDA {torch.version.cuda}, CPU threads={n_thr}) ===", flush=True)
+    if shutil.which("nvidia-smi") is None:
+        raise SystemExit("CUDA GPU tidak terdeteksi (nvidia-smi tidak tersedia). Aktifkan GPU runtime terlebih dahulu.")
 
     ensure_native_deps(cache_dir=cache_dir)
     os.environ["MSHQC_BASIS_PATH"] = str(Path("data/basis").resolve())
@@ -179,6 +174,14 @@ def main() -> None:
     _refresh_editable_import_path()
     import mshqc
     from mshqc.backends import enable_torch_backend, use_backend
+    import torch  # type: ignore
+
+    if not torch.cuda.is_available():
+        raise SystemExit("CUDA GPU tidak terdeteksi oleh PyTorch. Aktifkan Runtime -> Change runtime type -> A100 GPU (Colab) atau GPU (Kaggle).")
+
+    gpu_name = torch.cuda.get_device_name(0)
+    gpu_total_gb = torch.cuda.get_device_properties(0).total_memory / (1024.0 ** 3)
+    print(f"=== [{provider}] GPU Info: {gpu_name} ({gpu_total_gb:.1f} GB, CUDA {torch.version.cuda}, CPU threads={n_thr}) ===", flush=True)
 
     # Ukur throughput FP64 GEMM 4096x4096 (2x warmup + rata-rata 5x) untuk roofline CPC akurat
     n_gemm = 4096
@@ -301,7 +304,22 @@ def main() -> None:
         de_o3 = abs(o3_c.energy_total - o3_g.energy_total) if (o3_c and o3_g) else 0.0
         de_max = max(de_rhf, de_o2, de_lt, de_o3)
 
-        assert de_rhf < 1e-9, f"RHF CUDA parity mismatch: {de_rhf}"
+        if de_rhf >= 1e-9:
+            import numpy as np
+            Bc = calc_c._get_ao_3index_factor(scf_c)
+            Bg = calc_g._get_ao_3index_factor(scf_g)
+            C_occ_dbg = np.ascontiguousarray(scf_c.C_alpha[:, :scf_c.n_occ_alpha])
+            Jc_dbg, Kc_dbg = mshqc.kernels.build_jk_3c_rhf(Bc, C_occ_dbg, nbf)
+            Jg_dbg, Kg_dbg = cuda_backend.build_jk_3c_rhf(Bg, C_occ_dbg, nbf)
+            raise AssertionError(
+                f"RHF CUDA parity mismatch: |dE|={de_rhf:.3e} | "
+                f"E_cpu={scf_c.energy_total:.10f} (conv={scf_c.converged}, it={scf_c.iterations}) | "
+                f"E_gpu={scf_g.energy_total:.10f} (conv={scf_g.converged}, it={scf_g.iterations}) | "
+                f"max|Bc|={float(np.max(np.abs(Bc))):.3e} max|Bg|={float(np.max(np.abs(Bg))):.3e} "
+                f"max|dB|={float(np.max(np.abs(Bc - Bg))):.3e} | "
+                f"max|dJ|={float(np.max(np.abs(Jc_dbg - Jg_dbg))):.3e} "
+                f"max|dK|={float(np.max(np.abs(Kc_dbg - Kg_dbg))):.3e}"
+            )
         assert de_lt < 1e-9, f"LT-SOS-OMP2 CUDA parity mismatch: {de_lt}"
         if o2_c and o2_g:
             assert de_o2 < 1e-9, f"OMP2 CUDA parity mismatch: {de_o2}"

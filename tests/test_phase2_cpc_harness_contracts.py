@@ -233,3 +233,66 @@ def test_laplace_quadrature_stability_and_nnls_fallback() -> None:
     tr_src = (ROOT / "python/mshqc/methods/tr_soscf.py").read_text(encoding="utf-8")
     assert "Gradien orbital RHF mengandung NaN/Inf" in tr_src
     assert "Gradien orbital UHF mengandung NaN/Inf" in tr_src
+
+
+def test_torch_backend_hardening_and_cuda_import_order_contracts() -> None:
+    import importlib.util
+    import numpy as np
+
+    tb_src = (ROOT / "python/mshqc/backends/torch_backend.py").read_text(encoding="utf-8")
+    assert "Lt = L_t.T.contiguous()" in tb_src
+    assert "def build_exchange_3c_diag(" in tb_src
+    assert "e_sum_t = torch.zeros((), dtype=torch.float64, device=self.device)" in tb_src
+    assert "half_o = torch.matmul(B3, Co_t)" in tb_src
+
+    cuda_src = (ROOT / "benchmarks/kaggle_cuda_benchmark.py").read_text(encoding="utf-8")
+    tree = ast.parse(cuda_src)
+    main_fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "main")
+    mshqc_lines = [
+        n.lineno
+        for n in ast.walk(main_fn)
+        if isinstance(n, ast.Import) and any(a.name == "mshqc" for a in n.names)
+    ]
+    torch_lines = [
+        n.lineno
+        for n in ast.walk(main_fn)
+        if isinstance(n, ast.Import) and any(a.name == "torch" for a in n.names)
+    ]
+    assert mshqc_lines and torch_lines and min(mshqc_lines) < min(torch_lines), (
+        "kaggle_cuda_benchmark.py wajib import mshqc sebelum torch agar BLAS/OpenMP tidak bentrok."
+    )
+
+    if importlib.util.find_spec("torch") is not None:
+        from mshqc.backends.numpy_backend import NumpyKernelBackend
+        from mshqc.backends.torch_backend import TorchKernelBackend
+
+        rng = np.random.default_rng(42)
+        nbf, n_aux, no, nv = 12, 28, 4, 8
+        n_tri = nbf * (nbf + 1) // 2
+        L_packed = rng.standard_normal((n_tri, n_aux))
+        C_occ = rng.standard_normal((nbf, no))
+        C_vir = rng.standard_normal((nbf, nv))
+        d_diag = np.abs(rng.standard_normal(nbf)) + 0.1
+
+        np_b = NumpyKernelBackend()
+        th_b = TorchKernelBackend(device="cpu", fallback_to_cpp=False)
+
+        J_np, K_np = np_b.build_jk_3c_rhf(L_packed, C_occ, nbf)
+        J_th, K_th = th_b.build_jk_3c_rhf(L_packed, C_occ, nbf)
+        assert np.allclose(J_np, J_th, atol=1.0e-11)
+        assert np.allclose(K_np, K_th, atol=1.0e-11)
+
+        Kd_np = np_b.build_exchange_3c_diag(L_packed, d_diag, nbf)
+        Kd_th = th_b.build_exchange_3c_diag(L_packed, d_diag, nbf)
+        assert np.allclose(Kd_np, Kd_th, atol=1.0e-11)
+
+        Boo_n, Bov_n, Bvv_n = np_b.transform_3c_mo_blocks(L_packed, C_occ, C_vir, nbf)
+        Boo_t, Bov_t, Bvv_t = th_b.transform_3c_mo_blocks(L_packed, C_occ, C_vir, nbf)
+        assert np.allclose(Boo_n, Boo_t, atol=1.0e-11)
+        assert np.allclose(Bov_n, Bov_t, atol=1.0e-11)
+        assert np.allclose(Bvv_n, Bvv_t, atol=1.0e-11)
+
+        L_packed_2 = rng.standard_normal((n_tri, n_aux))
+        J2_np, _ = np_b.build_jk_3c_rhf(L_packed_2, C_occ, nbf)
+        J2_th, _ = th_b.build_jk_3c_rhf(L_packed_2, C_occ, nbf)
+        assert np.allclose(J2_np, J2_th, atol=1.0e-11)
