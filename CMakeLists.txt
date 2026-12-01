@@ -190,7 +190,7 @@ else()
         if(LAPACKE_LIBRARY)
             list(APPEND LAPACK_LIBRARIES ${LAPACKE_LIBRARY})
         elseif(NOT APPLE)
-            message(FATAL_ERROR "CRITICAL: LAPACKE tidak ditemukan di sistem!")
+            message(FATAL_ERROR "CRITICAL: LAPACKE library not found on this system!")
         endif()
     endif()
 endif()
@@ -216,7 +216,7 @@ find_path(EIGEN3_INCLUDE_DIR
         "/usr/include"
 )
 if(NOT EIGEN3_INCLUDE_DIR)
-    message(FATAL_ERROR "CRITICAL: Eigen/Dense header tidak ditemukan!")
+    message(FATAL_ERROR "CRITICAL: Eigen/Dense header not found!")
 endif()
 if(NOT TARGET Eigen3::Eigen)
     add_library(Eigen3::Eigen INTERFACE IMPORTED)
@@ -232,7 +232,7 @@ find_path(CINT_INCLUDE_DIR
     HINTS "$ENV{CONDA_PREFIX}/include" "$ENV{CONDA_PREFIX}/Library/include" "C:/deps/Library/include" "$ENV{HOME}/libcint_install/include" "/opt/homebrew/include" "/usr/local/include" "/usr/include"
 )
 if(NOT CINT_LIBRARY OR NOT CINT_INCLUDE_DIR)
-    message(FATAL_ERROR "CRITICAL: libcint library atau cint.h header tidak ditemukan!")
+    message(FATAL_ERROR "CRITICAL: libcint library or cint.h header not found!")
 endif()
 
 find_library(TBLIS_LIBRARY
@@ -248,7 +248,7 @@ find_path(TBLIS_INCLUDE_DIR
     HINTS "$ENV{TBLIS_DIR}/include" "$ENV{CONDA_PREFIX}/include" "$ENV{CONDA_PREFIX}/Library/include" "C:/deps/Library/include" "$ENV{HOME}/tblis_install/include" "/opt/homebrew/include" "/usr/local/include" "/usr/include"
 )
 if(NOT TBLIS_LIBRARY OR NOT TBLIS_INCLUDE_DIR)
-    message(FATAL_ERROR "CRITICAL: TBLIS library atau header tidak ditemukan!")
+    message(FATAL_ERROR "CRITICAL: TBLIS library or header not found!")
 endif()
 
 # ==============================================================================
