@@ -7,6 +7,7 @@
 [![C++20](https://img.shields.io/badge/C++-20-blue.svg)](https://en.cppreference.com/w/cpp/20)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10+-blue.svg)](https://www.python.org/downloads/)
 [![Release CI](https://github.com/syahrulhidayat/mshqc/actions/workflows/release_public.yml/badge.svg)](https://github.com/syahrulhidayat/mshqc/actions/workflows/release_public.yml)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24534344.svg)](https://doi.org/10.5281/zenodo.24534344)
 
 ---
 
@@ -43,7 +44,7 @@ Gaussian basis sets (`.gbs`) are bundled inside official PyPI wheels and maintai
 ### Option 2: Build from Source (~25–40 s, Zero-HDF5)
 
 ```bash
-git clone [https://github.com/syahrulhidayat/mshqc.git](https://github.com/syahrulhidayat/mshqc.git)
+git clone https://github.com/syahrulhidayat/mshqc.git
 cd mshqc
 conda env create -f environment.yml
 conda activate mshqc_314
@@ -151,20 +152,25 @@ python benchmarks/run_bab4_v2.py --quick --skip-ram
 
 *CI Verification Highlights (Linux `x86_64`, Python 3.11, 4 threads, $\tau = 10^{-9}\text{ Ha}$): `pytest tests/` 34 passed (2 optional skipped); Universal Validation (`cc-pVDZ`, 26 systems $\times$ 3 ERI modes) **78/78 PASS** in 42.29 s; Analytic vs Central-FD orbital gradients $\le 1.49 \times 10^{-9}\text{ Ha/rad}$; Analytic DF nuclear gradients (all-electron & frozen-core `OMP2`/`kappa-OOMP2`) $\le 6.46 \times 10^{-8}\text{ Ha/Bohr}$; $\mathcal{O}(N^4)$ `LT-SOS-OMP2` vs $\mathcal{O}(N^5)$ parity $\le 2.27 \times 10^{-13}\text{ Ha}$.*
 <!-- BENCHMARK_END -->
+
 ---
 
 ## Citing mshqc
 
-Official releases are archived on Zenodo via automated GitHub Actions release workflows.
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24534344.svg)](https://doi.org/10.5281/zenodo.24534344)
+
+Official releases are archived on Zenodo via automated GitHub Actions workflows. If you use `mshqc` in research, benchmarks, or derivative software, please cite:
 
 ```bibtex
 @software{Hidayat2026mshqc,
-  author  = {Hidayat, Muhamad Syahrul},
-  title   = {mshqc: A Pure Thin-Core C++20/Python Quantum Chemistry Engine for O(V^4)-Memory-Free Orbital-Optimized M{\o}ller--Plesset Perturbation Theory},
-  year    = {2026},
-  version = {2.0.0},
-  url     = {[https://github.com/syahrulhidayat/mshqc](https://github.com/syahrulhidayat/mshqc)},
-  note    = {PyPI: [https://pypi.org/project/mshqc/](https://pypi.org/project/mshqc/) | ORCID: 0009-0005-4112-1807}
+  author    = {Hidayat, Muhamad Syahrul},
+  title     = {mshqc: A Pure Thin-Core C++20/Python Quantum Chemistry Engine for O(V^4)-Memory-Free Orbital-Optimized M{\o}ller--Plesset Perturbation Theory},
+  year      = {2026},
+  version   = {2.0.0},
+  publisher = {Zenodo},
+  doi       = {10.5281/zenodo.24534344},
+  url       = {https://doi.org/10.5281/zenodo.24534344},
+  note      = {GitHub: https://github.com/syahrulhidayat/mshqc | PyPI: https://pypi.org/project/mshqc/ | ORCID: 0009-0005-4112-1807}
 }
 ```
 
