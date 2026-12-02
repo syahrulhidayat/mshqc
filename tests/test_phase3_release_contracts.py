@@ -227,3 +227,21 @@ def test_generate_cpc_figures_matches_real_phase1_phase2_json_schemas(
     ):
         assert (out / f"{stem}.pdf").is_file() and (out / f"{stem}.pdf").stat().st_size > 1000
         assert (out / f"{stem}.png").is_file() and (out / f"{stem}.png").stat().st_size > 1000
+
+
+def test_wheel_packaging_includes_methods_and_backends_subpackages() -> None:
+    pyproj = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    st = pyproj.get("tool", {}).get("setuptools", {})
+    pkgs = st.get("packages")
+    if isinstance(pkgs, list):
+        assert {"mshqc", "mshqc.methods", "mshqc.backends"}.issubset(set(pkgs))
+    else:
+        inc = pkgs["find"].get("include", [])
+        assert any(pat in ("mshqc*", "mshqc.*") for pat in inc)
+
+    assert (ROOT / "python/mshqc/methods/__init__.py").is_file()
+    assert (ROOT / "python/mshqc/backends/__init__.py").is_file()
+
+    wf = (ROOT / ".github/workflows/release_public.yml").read_text(encoding="utf-8")
+    assert 'CIBW_TEST_REQUIRES_MACOS: "numpy<2.4"' in wf
+    assert 'CIBW_TEST_ENVIRONMENT_MACOS: "DYLD_LIBRARY_PATH="' in wf

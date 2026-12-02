@@ -411,6 +411,8 @@ jobs:
           CIBW_TEST_SKIP: ""
           CIBW_TEST_REQUIRES_LINUX: "mkl"
           CIBW_TEST_REQUIRES_WINDOWS: "mkl"
+          CIBW_TEST_REQUIRES_MACOS: "numpy<2.4"
+          CIBW_TEST_ENVIRONMENT_MACOS: "DYLD_LIBRARY_PATH="
           CIBW_TEST_COMMAND: "python {project}/repro_cpc/run_cpc_test_run.py --quick"
 
           # ====================================================================
