@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
 """
 repro_cpc/generate_cpc_figures.py
-Pembangkit figur vektor PDF + PNG (300 DPI) langsung dari artefak JSON Fase 1–2C untuk naskah CPC.
+Pembangkit figur vektor PDF + PNG (300 DPI) langsung dari artefak JSON Fase 1-2C untuk naskah CPC.
+Skema kunci diselaraskan eksak dengan:
+  - phase1_error_bounds.json (run_phase1_error_bounds.py)
+  - phase2_scaling_raw.json & phase2_head2head_summary.json (run_phase2_scaling.py)
+  - phase2_physics_cases.json (run_phase2_physics_cases.py)
+  - cuda_gpu_benchmark_raw.json (benchmarks/kaggle_cuda_benchmark.py)
 """
 from __future__ import annotations
 
@@ -43,27 +48,32 @@ def _configure_style(plt) -> None:
     })
 
 
-def plot_fig1_scaling_and_h2h(plt, scaling: Optional[dict], h2h: Optional[dict], out_dir: Path) -> None:
+def plot_fig1_scaling_and_h2h(
+    plt, scaling: Optional[dict], h2h: Optional[dict], out_dir: Path
+) -> None:
     if scaling is None:
         return
-    rows = scaling.get("scaling_rows") or scaling.get("records") or []
+    rows = scaling.get("cases") or scaling.get("scaling_rows") or scaling.get("records") or []
     if not rows:
         return
 
-    n_panels = 2 if h2h is not None else 1
-    fig, axes = plt.subplots(1, n_panels, figsize=(5.4 * n_panels, 4.0), constrained_layout=True)
+    n_panels = 2 if (h2h is not None and h2h.get("psi4_comparison")) else 1
+    fig, axes = plt.subplots(
+        1, n_panels, figsize=(5.4 * n_panels, 4.0), constrained_layout=True
+    )
     ax0 = axes[0] if n_panels > 1 else axes
 
     dz_rows = [r for r in rows if str(r.get("basis", "")).lower() == "cc-pvdz"]
     src_rows = dz_rows if len(dz_rows) >= 3 else rows
+    slopes = scaling.get("homologous_dz_scaling_exponents") or {}
 
     series = [
-        ("t_rhf_s", "DF-RHF", "o-"),
-        ("t_omp2_s", "DF-OMP2", "s-"),
-        ("t_lt_sos_s", "LT-SOS-OMP2", "^-"),
-        ("t_omp3_s", "DF-OMP3", "D-"),
+        ("t_rhf", "df_rhf_alpha", "DF-RHF", "o-"),
+        ("t_omp2", "df_omp2_alpha", "DF-OMP2", "s-"),
+        ("t_lt_sos", "lt_sos_omp2_alpha", "LT-SOS-OMP2", "^-"),
+        ("t_omp3", "df_omp3_alpha", "DF-OMP3", "D-"),
     ]
-    for key, label, style in series:
+    for key, alpha_key, base_label, style in series:
         xs, ys = [], []
         for r in src_rows:
             v = r.get(key)
@@ -71,7 +81,13 @@ def plot_fig1_scaling_and_h2h(plt, scaling: Optional[dict], h2h: Optional[dict],
                 xs.append(float(r["nbf"]))
                 ys.append(float(v))
         if xs:
-            ax0.loglog(xs, ys, style, label=label)
+            alpha_val = slopes.get(alpha_key)
+            lbl = (
+                f"{base_label} ($\\alpha={alpha_val:.2f}$)"
+                if alpha_val is not None
+                else base_label
+            )
+            ax0.loglog(xs, ys, style, label=lbl)
 
     ax0.set_xlabel(r"Number of Basis Functions ($N_{\mathrm{bf}}$, cc-pVDZ)")
     ax0.set_ylabel("Wall-Clock Time (s)")
@@ -81,20 +97,19 @@ def plot_fig1_scaling_and_h2h(plt, scaling: Optional[dict], h2h: Optional[dict],
     if n_panels > 1 and h2h is not None:
         ax1 = axes[1]
         psi4_rows = h2h.get("psi4_comparison") or []
-        if psi4_rows:
-            labels = [f"{r.get('case', '')}\n({r.get('nbf', '')} BF)" for r in psi4_rows]
-            x = np.arange(len(labels))
-            sp_o2 = [float(r.get("speedup_omp2") or 0.0) for r in psi4_rows]
-            sp_o3 = [float(r.get("speedup_omp3") or 0.0) for r in psi4_rows]
-            w = 0.36
-            ax1.bar(x - w / 2, sp_o2, width=w, label="DF-OMP2 vs Psi4")
-            ax1.bar(x + w / 2, sp_o3, width=w, label="DF-OMP3 vs Psi4")
-            ax1.axhline(1.0, color="black", linewidth=0.9, linestyle=":")
-            ax1.set_xticks(x)
-            ax1.set_xticklabels(labels)
-            ax1.set_ylabel("Speedup Factor (mshqc / Psi4)")
-            ax1.set_title("(b) Head-to-Head Speedup vs Psi4 (0.00 uHa Parity)")
-            ax1.legend(frameon=True)
+        labels = [f"{r.get('case_id', '')}\n({r.get('nbf', '')} BF)" for r in psi4_rows]
+        x = np.arange(len(labels))
+        sp_o2 = [float(r.get("speedup_omp2_vs_psi4") or 0.0) for r in psi4_rows]
+        sp_o3 = [float(r.get("speedup_omp3_vs_psi4") or 0.0) for r in psi4_rows]
+        w = 0.36
+        ax1.bar(x - w / 2, sp_o2, width=w, label="DF-OMP2 vs Psi4")
+        ax1.bar(x + w / 2, sp_o3, width=w, label="DF-OMP3 vs Psi4")
+        ax1.axhline(1.0, color="black", linewidth=0.9, linestyle=":")
+        ax1.set_xticks(x)
+        ax1.set_xticklabels(labels)
+        ax1.set_ylabel("Speedup Factor (Psi4 / mshqc)")
+        ax1.set_title("(b) Head-to-Head Speedup vs Psi4 (0.00 uHa Parity)")
+        ax1.legend(frameon=True)
 
     _save_fig(fig, out_dir, "fig1_scaling_and_h2h")
     plt.close(fig)
@@ -117,8 +132,16 @@ def plot_fig2_physics(plt, physics: Optional[dict], out_dir: Path) -> None:
         ("kappa_omp2", r"DF-$\kappa$-OOMP2 ($\kappa=1.45$)", "s-"),
         ("omp3", "DF-OMP3", "^-"),
     ):
-        ys = [float(x[key]["energy_ha"]) for x in h2o if x.get(key, {}).get("energy_ha") is not None]
-        xs = [float(x["r_angstrom"]) for x in h2o if x.get(key, {}).get("energy_ha") is not None]
+        ys = [
+            float(x[key]["energy_ha"])
+            for x in h2o
+            if x.get(key, {}).get("energy_ha") is not None
+        ]
+        xs = [
+            float(x["r_angstrom"])
+            for x in h2o
+            if x.get(key, {}).get("energy_ha") is not None
+        ]
         if xs:
             ax0.plot(xs, ys, style, label=label)
     ax0.set_xlabel(r"Symmetric O--H Distance $R$ ($\mathrm{\AA}$)")
@@ -161,7 +184,9 @@ def plot_fig3_error_bounds(plt, phase1: Optional[dict], out_dir: Path) -> None:
         return
 
     n_panels = 2 if k_rows else 1
-    fig, axes = plt.subplots(1, n_panels, figsize=(5.3 * n_panels, 4.0), constrained_layout=True)
+    fig, axes = plt.subplots(
+        1, n_panels, figsize=(5.3 * n_panels, 4.0), constrained_layout=True
+    )
     ax0 = axes[0] if n_panels > 1 else axes
 
     taus = [float(r["tau_cd"]) for r in cd_rows]
@@ -181,7 +206,13 @@ def plot_fig3_error_bounds(plt, phase1: Optional[dict], out_dir: Path) -> None:
         for sys_name in systems:
             sub = [r for r in k_rows if str(r["system"]) == sys_name]
             ks = [float(r["kappa"]) for r in sub]
-            diffs = [max(abs(float(r["de_vs_omp2_mha"])), 1.0e-5) for r in sub]
+            diffs = [
+                max(
+                    abs(float(r.get("delta_vs_omp2_mha", r.get("de_vs_omp2_mha", 0.0)))),
+                    1.0e-5,
+                )
+                for r in sub
+            ]
             ax1.loglog(ks, diffs, "o-", label=sys_name)
         ax1.set_xlabel(r"Regularization Parameter $\kappa$ ($\mathrm{Ha}^{-1}$)")
         ax1.set_ylabel(r"$|E(\kappa\text{-OOMP2}) - E(\text{OMP2})|$ (mHa)")
@@ -219,7 +250,9 @@ def plot_fig4_gpu(plt, gpu: Optional[dict], out_dir: Path) -> None:
     ax.set_ylabel("GPU / 4-Thread CPU Speedup")
     gpu_name = gpu.get("gpu_name", "CUDA GPU")
     tflops = gpu.get("fp64_gemm_4096_tflops", "N/A")
-    ax.set_title(f"PyTorch CUDA FP64 Backend ({gpu_name}, Roofline = {tflops} TFLOPS FP64)")
+    ax.set_title(
+        f"PyTorch CUDA FP64 Backend ({gpu_name}, Roofline = {tflops} TFLOPS FP64)"
+    )
     ax.legend(frameon=True, ncol=2)
 
     _save_fig(fig, out_dir, "fig4_gpu_roofline_and_speedup")
@@ -231,9 +264,15 @@ def main() -> None:
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    parser = argparse.ArgumentParser(description="Generate CPC publication figures (PDF + PNG) from JSON artifacts.")
-    parser.add_argument("--artifacts-dir", default="artifacts", help="Folder containing Phase 1–2C JSON files")
-    parser.add_argument("--out-dir", default="repro_cpc/figures", help="Output folder for PDF/PNG figures")
+    parser = argparse.ArgumentParser(
+        description="Generate CPC publication figures (PDF + PNG) from JSON artifacts."
+    )
+    parser.add_argument(
+        "--artifacts-dir", default="artifacts", help="Folder with Phase 1-2C JSON files"
+    )
+    parser.add_argument(
+        "--out-dir", default="repro_cpc/figures", help="Output folder for PDF/PNG"
+    )
     args = parser.parse_args()
 
     art = Path(args.artifacts_dir)

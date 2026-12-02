@@ -63,3 +63,167 @@ def test_cpc_repro_artifacts_and_license_hygiene() -> None:
 
     chg = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
     assert f"## [{EXPECTED_VER}]" in chg
+
+
+def test_generate_cpc_figures_matches_real_phase1_phase2_json_schemas(
+    tmp_path: Path,
+) -> None:
+    import importlib.util
+    import subprocess
+    import sys
+
+    fig_src = (ROOT / "repro_cpc/generate_cpc_figures.py").read_text(encoding="utf-8")
+    for req_key in (
+        'scaling.get("cases")',
+        '"t_rhf"',
+        '"t_omp2"',
+        '"t_lt_sos"',
+        '"t_omp3"',
+        '"speedup_omp2_vs_psi4"',
+        '"speedup_omp3_vs_psi4"',
+        '"delta_vs_omp2_mha"',
+    ):
+        assert req_key in fig_src, f"Kunci skema JSON {req_key} hilang"
+
+    readme_txt = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "`mshqc` v2.1 is a lean" in readme_txt
+    assert "repro_cpc/run_cpc_test_run.py" in readme_txt
+
+    if importlib.util.find_spec("matplotlib") is None:
+        return
+
+    art = tmp_path / "artifacts"
+    out = tmp_path / "figs"
+    art.mkdir()
+
+    (art / "phase1_error_bounds.json").write_text(
+        json.dumps({
+            "cholesky_convergence": [
+                {"tau_cd": 1e-4, "de_rhf_ha": 3.9e-5, "de_omp2_ha": 5.0e-5, "de_omp3_ha": 4.3e-5},
+                {"tau_cd": 1e-8, "de_rhf_ha": 5.5e-9, "de_omp2_ha": 6.8e-9, "de_omp3_ha": 6.2e-9},
+            ],
+            "kappa_sweep": [
+                {"system": "H2O_eq (0.96 A)", "kappa": 0.5, "delta_vs_omp2_mha": 49.6},
+                {"system": "H2O_eq (0.96 A)", "kappa": 10.0, "delta_vs_omp2_mha": 0.0},
+            ],
+        }),
+        encoding="utf-8",
+    )
+
+    (art / "phase2_scaling_raw.json").write_text(
+        json.dumps({
+            "homologous_dz_scaling_exponents": {
+                "df_rhf_alpha": 3.93,
+                "df_omp2_alpha": 4.36,
+                "lt_sos_omp2_alpha": 4.00,
+                "df_omp3_alpha": 4.98,
+            },
+            "cases": [
+                {
+                    "case_id": "C4H6_DZ", "basis": "cc-pVDZ", "nbf": 86,
+                    "t_rhf": 0.12, "t_omp2": 0.40, "t_lt_sos": 1.00, "t_omp3": 2.20,
+                },
+                {
+                    "case_id": "C6H6_DZ", "basis": "cc-pVDZ", "nbf": 114,
+                    "t_rhf": 0.31, "t_omp2": 1.31, "t_lt_sos": 2.01, "t_omp3": 7.70,
+                },
+                {
+                    "case_id": "C10H8_DZ", "basis": "cc-pVDZ", "nbf": 180,
+                    "t_rhf": 2.80, "t_omp2": 10.03, "t_lt_sos": 15.59, "t_omp3": 91.78,
+                },
+            ],
+        }),
+        encoding="utf-8",
+    )
+
+    (art / "phase2_head2head_summary.json").write_text(
+        json.dumps({
+            "psi4_comparison": [
+                {
+                    "case_id": "C4H6_DZ", "nbf": 86,
+                    "speedup_omp2_vs_psi4": 14.11, "speedup_omp3_vs_psi4": 2.23,
+                },
+                {
+                    "case_id": "C6H6_DZ", "nbf": 114,
+                    "speedup_omp2_vs_psi4": 5.44, "speedup_omp3_vs_psi4": 1.48,
+                },
+            ],
+        }),
+        encoding="utf-8",
+    )
+
+    (art / "phase2_physics_cases.json").write_text(
+        json.dumps({
+            "h2o_symmetric_stretch": [
+                {
+                    "r_angstrom": 0.96,
+                    "rhf": {"energy_ha": -76.02},
+                    "omp2": {"energy_ha": -76.23},
+                    "kappa_omp2": {"energy_ha": -76.22},
+                    "omp3": {"energy_ha": -76.24},
+                },
+                {
+                    "r_angstrom": 1.75,
+                    "rhf": {"energy_ha": -75.67},
+                    "omp2": {"energy_ha": -75.96},
+                    "kappa_omp2": {"energy_ha": -75.91},
+                    "omp3": {"energy_ha": -75.95},
+                },
+            ],
+            "oh_radical_dissociation": [
+                {
+                    "r_angstrom": 0.97,
+                    "uhf": {"s_squared": 0.754},
+                    "omp2": {"s_squared": 0.753},
+                    "kappa_omp2": {"s_squared": 0.753},
+                    "omp3": {"s_squared": 0.753},
+                },
+                {
+                    "r_angstrom": 2.60,
+                    "uhf": {"s_squared": 1.742},
+                    "omp2": {"s_squared": 1.736},
+                    "kappa_omp2": {"s_squared": 1.737},
+                    "omp3": {"s_squared": 1.736},
+                },
+            ],
+        }),
+        encoding="utf-8",
+    )
+
+    (art / "cuda_gpu_benchmark_raw.json").write_text(
+        json.dumps({
+            "gpu_name": "NVIDIA L4",
+            "fp64_gemm_4096_tflops": 0.411,
+            "records": [
+                {
+                    "label": "C6H6 (114 BF, FC)", "basis": "cc-pVDZ", "nbf": 114,
+                    "t_rhf_cpu": 0.39, "t_rhf_gpu": 0.26,
+                    "speedup_omp2": 0.94, "speedup_lt_sos": 1.24, "speedup_omp3": 1.02,
+                },
+                {
+                    "label": "C14H10 (246 BF, FC)", "basis": "cc-pVDZ", "nbf": 246,
+                    "t_rhf_cpu": 6.73, "t_rhf_gpu": 1.79,
+                    "speedup_omp2": 1.20, "speedup_lt_sos": 1.25, "speedup_omp3": 1.20,
+                },
+            ],
+        }),
+        encoding="utf-8",
+    )
+
+    subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "repro_cpc/generate_cpc_figures.py"),
+            "--artifacts-dir", str(art),
+            "--out-dir", str(out),
+        ],
+        check=True,
+    )
+    for stem in (
+        "fig1_scaling_and_h2h",
+        "fig2_physics_dissociation_and_spin",
+        "fig3_error_bounds",
+        "fig4_gpu_roofline_and_speedup",
+    ):
+        assert (out / f"{stem}.pdf").is_file() and (out / f"{stem}.pdf").stat().st_size > 1000
+        assert (out / f"{stem}.png").is_file() and (out / f"{stem}.png").stat().st_size > 1000
