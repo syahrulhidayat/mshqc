@@ -1,6 +1,6 @@
 # Copyright 2026 Muhamad Syahrul Hidayat
 # Licensed under the Apache License, Version 2.0
-"""Type stubs for compiled C++20 Thin-Core module mshqc._mshqc (v2.0.0)."""
+"""Type stubs for compiled C++20 Thin-Core module mshqc._mshqc (v2.1.0)."""
 
 from typing import List, Tuple, overload
 import numpy as np

@@ -1,0 +1,22 @@
+# Clean-room CPC reproducibility verification image for mshqc v2.1.0
+FROM python:3.12-slim
+
+ARG MSHQC_VERSION=2.1.0
+ENV PYTHONUNBUFFERED=1 \
+    OMP_NUM_THREADS=4 \
+    TBLIS_NUM_THREADS=4 \
+    OPENBLAS_NUM_THREADS=1 \
+    MKL_NUM_THREADS=1
+
+RUN apt-get update -qq && apt-get install -y --no-install-recommends \
+    libgomp1 libquadmath0 libatomic1 \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /workspace
+COPY repro_cpc/run_cpc_test_run.py /workspace/repro_cpc/run_cpc_test_run.py
+
+ARG WHEEL_SPEC=mshqc==2.1.0
+RUN pip install --no-cache-dir --upgrade pip && \
+    pip install --no-cache-dir mkl "${WHEEL_SPEC}"
+
+CMD ["python3", "/workspace/repro_cpc/run_cpc_test_run.py"]

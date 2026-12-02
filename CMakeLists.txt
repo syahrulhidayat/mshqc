@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.18)
-project(mshqc VERSION 2.0.0 LANGUAGES CXX C)
+project(mshqc VERSION 2.1.0 LANGUAGES CXX C)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 if(NOT CMAKE_BUILD_TYPE)

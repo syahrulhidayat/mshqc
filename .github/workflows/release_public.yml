@@ -1,9 +1,6 @@
 name: Compile and Release Wheel to PyPI, GitHub & Zenodo
 
 on:
-
-    tags:
-      - "v*"
   workflow_dispatch:
     inputs:
       publish_pypi:
@@ -411,8 +408,10 @@ jobs:
           CIBW_BUILD: "cp311-* cp312-* cp313-*"
           CIBW_SKIP: "*-win32 *-manylinux_i686 *-musllinux_*"
           CIBW_BUILD_FRONTEND: "pip; args: --no-build-isolation"
-          CIBW_TEST_SKIP: "*"
-          CIBW_TEST_COMMAND: ""
+          CIBW_TEST_SKIP: ""
+          CIBW_TEST_REQUIRES_LINUX: "mkl"
+          CIBW_TEST_REQUIRES_WINDOWS: "mkl"
+          CIBW_TEST_COMMAND: "python {project}/repro_cpc/run_cpc_test_run.py --quick"
 
           # ====================================================================
           # 1. KONFIGURASI LINUX (Zero-HDF5 Pure Thin-Core)
@@ -542,8 +541,7 @@ jobs:
       needs.build_wheels.result == 'success' &&
       needs.build_sdist.result == 'success' &&
       (
-        startsWith(github.ref, 'refs/tags/v') ||
-        inputs.publish_pypi == true ||
+          inputs.publish_pypi == true ||
         inputs.publish_github_release == true ||
         inputs.publish_zenodo == true
       )
@@ -573,7 +571,7 @@ jobs:
           merge-multiple: true
 
       - name: Publish Package to PyPI
-        if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_pypi == true
+        if: inputs.publish_pypi == true
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
           password: ${{ secrets.PYPI_API_TOKEN }}
@@ -586,7 +584,7 @@ jobs:
           cat SHA256SUMS.txt
 
       - name: Create GitHub Release & Upload Artifacts
-        if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_github_release == true
+        if: inputs.publish_github_release == true
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
@@ -600,7 +598,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Publish Release Archive to Zenodo
-        if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_zenodo == true
+        if: inputs.publish_zenodo == true
         env:
           ZENODO_TOKEN: ${{ secrets.ZENODO_TOKEN }}
           ZENODO_SANDBOX: ${{ inputs.zenodo_sandbox == true && 'true' || 'false' }}

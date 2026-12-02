@@ -25,9 +25,9 @@
  *   - Classical mechanics references (center of mass, molecular mass)
  *   - XYZ file format (standard molecular geometry format)
  * 
- * @author Muhamad Sahrul Hidayat
+ * @author Muhamad Syahrul Hidayat
  * @date 2025-01-29
- * @license MIT License (see LICENSE file in project root)
+ * @license Apache-2.0 (see LICENSE file in project root)
  * 
  * @note This is an original implementation derived from standard theory.
  *       Nuclear repulsion: E_nuc = \u03a3_(A<B) Z_A Z_B / R_AB (atomic units).

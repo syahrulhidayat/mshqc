@@ -26,7 +26,7 @@ def test_pure_v2_zero_legacy_repository_layout():
     assert not (root / "src" / "legacy").exists()
     assert not (root / "python" / "bind_legacy.cc").exists()
     assert mshqc.THIN_CORE_ONLY is True
-    assert mshqc.__version__ == "2.0.0"
+    assert mshqc.__version__ == "2.1.0"
     print(f"[PURE V2.0  ] Verified strictly {len(actual_cc)} core C++20 files & zero legacy files.")
 
 

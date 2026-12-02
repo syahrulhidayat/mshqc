@@ -1,6 +1,6 @@
 # Copyright 2026 Muhamad Syahrul Hidayat
 # Licensed under the Apache License, Version 2.0
-"""mshqc v2.0 — Pure Thin-Core C++20 / Python Quantum Chemistry Engine."""
+"""mshqc v2.1 — Pure Thin-Core C++20 / Python Quantum Chemistry Engine."""
 
 from __future__ import annotations
 
@@ -167,7 +167,7 @@ from .methods.grad_hybrid import compute_df_gradient
 from .session import MSHQCSession
 from .utils import benchmark_basis_sets, compare_methods, quick_calculation
 
-__version__ = "2.0.0"
+__version__ = "2.1.0"
 THIN_CORE_ONLY = True
 
 _G_CONV_PRESETS = {
