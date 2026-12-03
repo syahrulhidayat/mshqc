@@ -8,7 +8,7 @@ Runner resmi Fase 2A CPC:
      overhead thin-core (C++20/TBLIS vs Python orchestration).
   2. `--mode head2head-mshqc`, `--mode head2head-psi4`, `--mode head2head-pyscf`,
      dan `--mode compare-h2h`: Perbandingan apple-to-apple waktu, Peak RSS, dan
-     paritas energi |dE| pada CPU runner yang sama (C4H6 84 BF, C6H6 114 BF, C10H8 180 BF).
+     paritas energi |dE| pada CPU runner yang sama (C4H6 86 BF, C6H6 114 BF, C10H8 180 BF).
 """
 
 from __future__ import annotations
@@ -155,6 +155,17 @@ def _current_rss_mb() -> float:
     if sys.platform == "win32":
         return _win_rss_mb()[0]
     return _peak_rss_mb()
+
+
+def _cpu_model_name() -> str:
+    if sys.platform.startswith("linux"):
+        try:
+            for line in Path("/proc/cpuinfo").read_text(encoding="utf-8").splitlines():
+                if line.lower().startswith("model name"):
+                    return line.split(":", 1)[1].strip()
+        except OSError:
+            pass
+    return platform.processor() or platform.machine()
 
 
 def _atoms_to_xyz_str(atoms: List[Tuple[str, float, float, float]]) -> str:
@@ -424,6 +435,7 @@ def _worker_psi4_case(case_id: str, mol_key: str, basis: str, freeze_core: bool,
     peak_mb = _peak_rss_mb()
     psi4.core.clean()
     return {
+        "psi4_version": str(getattr(psi4, "__version__", "unknown")),
         "case_id": case_id,
         "mol": mol_key,
         "basis": basis,
@@ -440,6 +452,7 @@ def _worker_psi4_case(case_id: str, mol_key: str, basis: str, freeze_core: bool,
 
 
 def _worker_pyscf_case(case_id: str, mol_key: str, basis: str, freeze_core: bool) -> dict:
+    import pyscf
     from pyscf import gto, scf
     from pyscf.mp import dfmp2
 
@@ -471,6 +484,7 @@ def _worker_pyscf_case(case_id: str, mol_key: str, basis: str, freeze_core: bool
 
     peak_mb = _peak_rss_mb()
     return {
+        "pyscf_version": str(getattr(pyscf, "__version__", "unknown")),
         "case_id": case_id,
         "mol": mol_key,
         "basis": basis,
@@ -620,6 +634,7 @@ def _run_scaling_mode(max_omp3_nbf: int, include_412bf: bool, out_json: Path, ou
     payload = {
         "mshqc_version": ver,
         "platform": platform.platform(),
+        "cpu_model": _cpu_model_name(),
         "omp_threads": int(os.environ.get("OMP_NUM_THREADS", "4")),
         "homologous_dz_scaling_exponents": slopes_dz,
         "empirical_scaling_exponents": slopes_all,
@@ -741,7 +756,14 @@ def _compare_h2h(mshqc_p: Path, psi4_p: Path, pyscf_p: Path, out_json: Path, out
 
     md_text = "\n".join(md) + "\n"
     out_json.write_text(
-        json.dumps({"mshqc_version": ver, "psi4_comparison": psi4_rows, "pyscf_comparison": pyscf_rows}, indent=2) + "\n",
+        json.dumps({
+            "mshqc_version": ver,
+            "cpu_model": _cpu_model_name(),
+            "psi4_version": next((r.get("psi4_version") for r in p_map.values() if r.get("psi4_version")), "unknown"),
+            "pyscf_version": next((r.get("pyscf_version") for r in y_map.values() if r.get("pyscf_version")), "unknown"),
+            "psi4_comparison": psi4_rows,
+            "pyscf_comparison": pyscf_rows,
+        }, indent=2) + "\n",
         encoding="utf-8",
     )
     out_md.write_text(md_text, encoding="utf-8")
