@@ -60,7 +60,7 @@ debug
 # Temporary injector & backup artifacts
 
 inject.py
-inject_*.py
+
 fix_phase*.py
 # [PHASE0_CPC_HYGIENE]
 inject_phase0_*.py
@@ -76,3 +76,4 @@ inject_fix_*.py
 inject_phase2_*.py
 *.phase2.bak
 python/mshqc/basis
+.txt.bakrepro_cpc/figures/
