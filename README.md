@@ -31,10 +31,11 @@
 
 ## Installation
 
-### Option 1: Precompiled Wheels from PyPI (Linux, macOS ARM64, Windows x64; Python 3.10+)
+### Option 1: Precompiled Wheels from PyPI (Linux, macOS ARM64, Windows x64; Python 3.11–3.13)
 
 ```bash
-pip install mshqc
+pip install mkl mshqc==2.1.0   # Linux and Windows
+pip install mshqc==2.1.0       # macOS ARM64
 ```
 
 ### Basis Set Data (`mshqc-basis`)
@@ -135,8 +136,14 @@ python benchmarks/run_universal_v2.py --tier quick --basis cc-pVDZ --extended
 python benchmarks/run_bab4_v2.py --quick --skip-ram
 ```
 
+### CPC Program Summary Test Run (< 10 s)
+
+```bash
+python3 repro_cpc/run_cpc_test_run.py
+```
+
 <!-- BENCHMARK_START -->
-### Verified v2.0.0 CI Benchmarks (`cc-pVTZ` / `cc-pVTZ-RI`, 4 Threads)
+### Verified Thin-Core CI Benchmarks (v2.0/v2.1) (`cc-pVTZ` / `cc-pVTZ-RI`, 4 Threads)
 
 | System | ERI Mode | Method | Energy (Ha) | Wall Time (s) | Peak RSS (MB) | Net RAM (MB) |
 | :--- | :---: | :--- | :---: | :---: | :---: | :---: |
@@ -166,7 +173,7 @@ Official releases are archived on Zenodo via automated GitHub Actions workflows.
   author    = {Hidayat, Muhamad Syahrul},
   title     = {mshqc: A Pure Thin-Core C++20/Python Quantum Chemistry Engine for O(V^4)-Memory-Free Orbital-Optimized M{\o}ller--Plesset Perturbation Theory},
   year      = {2026},
-  version   = {2.0.0},
+  version   = {2.1.0},
   publisher = {Zenodo},
   doi       = {10.5281/zenodo.24755334},
   url       = {https://doi.org/10.5281/zenodo.24755334},
@@ -179,9 +186,3 @@ Official releases are archived on Zenodo via automated GitHub Actions workflows.
 ## License
 
 Apache License 2.0 — see [`LICENSE`](LICENSE) for details.
-
-### 3. CPC Reproducibility Test Run (< 10 s)
-
-```bash
-python3 repro_cpc/run_cpc_test_run.py
-```

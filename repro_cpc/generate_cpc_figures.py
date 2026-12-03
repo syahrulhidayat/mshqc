@@ -214,18 +214,16 @@ def plot_fig2_physics(plt, physics: Optional[dict], out_dir: Path) -> None:
         ("kappa_omp2", r"DF-$\kappa$-OOMP2 ($\kappa=1.45$)", "-", "s", "#E69F00", "full", 5.4),
         ("omp3", "DF-OMP3", "-", "^", "#009E73", "full", 5.2),
     ]
+    has_nonconv = False
     for key, label, ls, mk, color, fill, ms in styles_h2o:
-        ys = [
-            float(x[key]["energy_ha"])
+        pts = [
+            (float(x["r_angstrom"]), float(x[key]["energy_ha"]), bool(x[key].get("converged", True)))
             for x in h2o
             if x.get(key, {}).get("energy_ha") is not None
         ]
-        xs = [
-            float(x["r_angstrom"])
-            for x in h2o
-            if x.get(key, {}).get("energy_ha") is not None
-        ]
-        if xs:
+        if pts:
+            xs = [p[0] for p in pts]
+            ys = [p[1] for p in pts]
             ax0.plot(
                 xs,
                 ys,
@@ -236,6 +234,21 @@ def plot_fig2_physics(plt, physics: Optional[dict], out_dir: Path) -> None:
                 markersize=ms,
                 label=label,
             )
+            nc_x = [p[0] for p in pts if not p[2]]
+            nc_y = [p[1] for p in pts if not p[2]]
+            if nc_x:
+                ax0.plot(
+                    nc_x,
+                    nc_y,
+                    linestyle="None",
+                    marker="x",
+                    color="#D55E00",
+                    markersize=8.5,
+                    markeredgewidth=2.0,
+                    zorder=6,
+                    label="Non-converged (150 iter)" if not has_nonconv else None,
+                )
+                has_nonconv = True
     ax0.set_xlabel("Symmetric O\u2013H Distance $R$ ($\\mathrm{\\AA}$)")
     ax0.set_ylabel("Total Energy (Ha)")
     ax0.set_title(r"(a) $\mathrm{H_2O}$ Symmetric Stretch (RHF/cc-pVDZ)")
@@ -524,6 +537,9 @@ def plot_fig4_gpu(plt, gpu: Optional[dict], out_dir: Path) -> None:
         ax1.set_xticklabels(labels, fontsize=8.0)
         ax1.set_ylabel("Peak Allocated VRAM (GB)")
         ax1.set_title("(b) GPU Memory Footprint & FP64 Parity")
+        dz_count = sum(1 for r in recs if str(r.get("basis", "")).lower() == "cc-pvdz")
+        if 0 < dz_count < len(recs):
+            ax1.axvline(dz_count - 0.5, color="#888888", linestyle="--", linewidth=1.1, alpha=0.8)
 
         handles = [
             Patch(facecolor="#0072B2", label="cc-pVDZ"),
