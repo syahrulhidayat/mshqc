@@ -18,4 +18,4 @@
 - [x] **Phase 2A:** CPU scaling 48–412 BF (homologous `cc-pVDZ` exponents: `LT-SOS=4.00`, `OMP2=4.36`, `OMP3=4.98`, `1.23x` RAM reduction at 412 BF, `93.9–99.8%` C++20 share); H2H vs Psi4 (`0.00 uHa`, `5.44x–14.11x` OMP2, `1.48x–2.23x` OMP3) & PySCF (`<= 0.01 uHa`).
 - [x] **Phase 2B:** H2O symmetric stretch (OMP2 vs $\kappa$-OOMP2), OH radical broken-symmetry dissociation (`0.85..2.60 A`, divergence-free), 4-radical spin-contamination suppression (`CN: 1.1504 -> 0.7557`), and 12/12 analytic-gradient geometries/vibrations (`Imag=0`).
 - [x] **Phase 2C:** CUDA FP64 benchmark 114–412 BF on Google Colab NVIDIA L4 (`0.411 TFLOPS`, `<= 2.84e-13 Ha`, RHF `4.33x`, OMP2 `1.20x` at 246 BF, LT-SOS `1.25x`, OMP3 `1.27x`).
-- [ ] **Phase 3:** `repro_cpc/run_cpc_test_run.py` (< 30 s), publication figures PDF/PNG, Docker clean install, manual `release_public.yml` PyPI + Zenodo `v2.1.0` DOI.
+- [x] **Phase 3:** `repro_cpc/run_cpc_test_run.py` (`5.19 s`), `repro_cpc/generate_cpc_figures.py`, `Dockerfile.cpc`, PyPI `mshqc==2.1.0` (Linux/macOS/Windows wheels + `cibuildwheel` smoke tests), GitHub Release `v2.1.0`, and Zenodo DOI `10.5281/zenodo.24755334`.

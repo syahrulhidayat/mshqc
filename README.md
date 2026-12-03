@@ -7,7 +7,7 @@
 [![C++20](https://img.shields.io/badge/C++-20-blue.svg)](https://en.cppreference.com/w/cpp/20)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10+-blue.svg)](https://www.python.org/downloads/)
 [![Release CI](https://github.com/syahrulhidayat/mshqc/actions/workflows/release_public.yml/badge.svg)](https://github.com/syahrulhidayat/mshqc/actions/workflows/release_public.yml)
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24534344.svg)](https://doi.org/10.5281/zenodo.24534344)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24755334.svg)](https://doi.org/10.5281/zenodo.24755334)
 
 ---
 
@@ -157,7 +157,7 @@ python benchmarks/run_bab4_v2.py --quick --skip-ram
 
 ## Citing mshqc
 
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24534344.svg)](https://doi.org/10.5281/zenodo.24534344)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24755334.svg)](https://doi.org/10.5281/zenodo.24755334)
 
 Official releases are archived on Zenodo via automated GitHub Actions workflows. If you use `mshqc` in research, benchmarks, or derivative software, please cite:
 
@@ -168,8 +168,8 @@ Official releases are archived on Zenodo via automated GitHub Actions workflows.
   year      = {2026},
   version   = {2.0.0},
   publisher = {Zenodo},
-  doi       = {10.5281/zenodo.24534344},
-  url       = {https://doi.org/10.5281/zenodo.24534344},
+  doi       = {10.5281/zenodo.24755334},
+  url       = {https://doi.org/10.5281/zenodo.24755334},
   note      = {GitHub: https://github.com/syahrulhidayat/mshqc | PyPI: https://pypi.org/project/mshqc/ | ORCID: 0009-0005-4112-1807}
 }
 ```

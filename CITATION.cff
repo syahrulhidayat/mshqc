@@ -11,7 +11,7 @@ repository-code: "https://github.com/syahrulhidayat/mshqc"
 url: "https://pypi.org/project/mshqc/"
 license: Apache-2.0
 version: "2.1.0"
-doi: "10.5281/zenodo.24534344"
+doi: "10.5281/zenodo.24755334"
 date-released: "2026-12-02"
 keywords:
   - quantum chemistry

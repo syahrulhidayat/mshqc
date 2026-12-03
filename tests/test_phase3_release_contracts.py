@@ -258,3 +258,12 @@ def test_zenodo_publisher_page_size_auth_and_fast_retry_contracts() -> None:
     wf = (ROOT / ".github/workflows/release_public.yml").read_text(encoding="utf-8")
     assert "skip_build_from_github_release:" in wf
     assert "gh release download" in wf
+
+
+def test_v210_zenodo_doi_synchronized_across_metadata() -> None:
+    expected_doi = "10.5281/zenodo.24755334"
+    assert expected_doi in (ROOT / "README.md").read_text(encoding="utf-8")
+    assert expected_doi in (ROOT / "CITATION.cff").read_text(encoding="utf-8")
+    scope_txt = (ROOT / "repro_cpc/CPC_RELEASE_SCOPE.md").read_text(encoding="utf-8")
+    assert expected_doi in scope_txt
+    assert "- [x] **Phase 3:**" in scope_txt
