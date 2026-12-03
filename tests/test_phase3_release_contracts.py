@@ -245,3 +245,16 @@ def test_wheel_packaging_includes_methods_and_backends_subpackages() -> None:
     wf = (ROOT / ".github/workflows/release_public.yml").read_text(encoding="utf-8")
     assert 'CIBW_TEST_REQUIRES_MACOS: "numpy<2.4"' in wf
     assert 'CIBW_TEST_ENVIRONMENT_MACOS: "DYLD_LIBRARY_PATH="' in wf
+
+
+def test_zenodo_publisher_page_size_auth_and_fast_retry_contracts() -> None:
+    z_src = (ROOT / ".github/scripts/publish_zenodo.py").read_text(encoding="utf-8")
+    ast.parse(z_src, filename="publish_zenodo.py")
+    assert '"size": 25' in z_src
+    assert '"size": 50' not in z_src
+    assert "def _normalize_token(" in z_src
+    assert "existing_draft=" in z_src
+
+    wf = (ROOT / ".github/workflows/release_public.yml").read_text(encoding="utf-8")
+    assert "skip_build_from_github_release:" in wf
+    assert "gh release download" in wf

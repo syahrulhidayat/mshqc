@@ -28,6 +28,11 @@ on:
         required: false
         default: ""
         type: string
+      skip_build_from_github_release:
+        description: "Lewati build wheel dan unduh dist/* dari GitHub Release yang sudah ada (retry cepat Zenodo)"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -36,6 +41,7 @@ jobs:
   build_wheels:
     name: Build wheels on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
+    if: inputs.skip_build_from_github_release != true
     strategy:
       fail-fast: false
       matrix:
@@ -517,6 +523,7 @@ jobs:
   build_sdist:
     name: Build source distribution
     runs-on: ubuntu-latest
+    if: inputs.skip_build_from_github_release != true
     steps:
       - uses: actions/checkout@v4
       - name: Fetch Basis Sets from mshqc-basis
@@ -540,14 +547,16 @@ jobs:
     needs: [build_wheels, build_sdist]
     runs-on: ubuntu-latest
     if: >-
-      needs.build_wheels.result == 'success' &&
-      needs.build_sdist.result == 'success' &&
+      always() &&
       (
-          inputs.publish_pypi == true ||
+        inputs.skip_build_from_github_release == true ||
+        (needs.build_wheels.result == 'success' && needs.build_sdist.result == 'success')
+      ) &&
+      (
+        inputs.publish_pypi == true ||
         inputs.publish_github_release == true ||
         inputs.publish_zenodo == true
       )
-
     steps:
       - name: Checkout Source Code
         uses: actions/checkout@v4
@@ -566,11 +575,21 @@ jobs:
           echo "Detected version=${VERSION}, tag=${TAG}"
 
       - name: Download All Build Artifacts
+        if: inputs.skip_build_from_github_release != true
         uses: actions/download-artifact@v4
         with:
           pattern: cibw-*
           path: dist
           merge-multiple: true
+
+      - name: Download Existing GitHub Release Assets
+        if: inputs.skip_build_from_github_release == true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p dist
+          gh release download "${{ steps.meta.outputs.tag }}" --dir dist --clobber
+          ls -lh dist
 
       - name: Publish Package to PyPI
         if: inputs.publish_pypi == true
