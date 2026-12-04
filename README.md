@@ -13,7 +13,7 @@
 
 ## Overview
 
-`mshqc` v2.1 is a lean, high-performance electronic structure library built on an **irreducible 9-file C++20 kernel core** (~5,500 LOC, zero HDF5 dependency) paired with clean, modular Python orchestration and pluggable compute backends:
+`mshqc` v2.1 is a lean, high-performance electronic structure library built on an **irreducible 9-file C++20 kernel core** (~5,500 LOC, in-memory) paired with clean, modular Python orchestration and pluggable compute backends:
 
 - **Unified ERI Modes:** Density Fitting (`"df"`), full-pivoted Cholesky decomposition (`"cholesky"`), and exact 4-center ERIs (`"exact"`, powered by TBLIS 4D tensor contractions).
 - **SCF References & Symmetry:** `RHF`, `UHF`, `ROHF` featuring Pure-Python SAD guess + zero-GEMM diagonal Iter-0 exchange, diagonal-equilibrated Pulay DIIS, level-shifting, Pure-Python Abelian point-group symmetry detection & MO irrep labeling (`C2v`, `D2h`, etc.), `.npz` orbital checkpoints, and zero-overhead telemetry callbacks.
@@ -24,8 +24,6 @@
   - **`LT-SOS-OMP2`** ($\mathcal{O}(N^4)$ zero-$T_2$ Laplace-Transformed SOS-OMP2 powered by OpenMP C++20 quadrature kernels)
 - **Dynamic Compute Backends (`mshqc.backends`):** Switch transparently between the default C++20/TBLIS backend, pure NumPy (`use_backend("numpy")`), or PyTorch FP64 GPU/CPU acceleration (`enable_torch_backend(device="auto")`, supporting `RHF`, `OMP2`, `LT-SOS-OMP2`, and `OMP3` with 0 lines of CUDA C++; includes Colab/Kaggle runners in `notebooks/colab_a100_cpc_benchmark.ipynb`).
 - **Properties, Gradients & Visualization:** Analytical DF nuclear gradients (`DF-RHF`, `DF-UHF`, `DF-ROHF`, `DF-OMP2`, `DF-SCS-OMP2`, `DF-SOS-OMP2`, `DF-kappa-OOMP2`), geometry optimization, $\mathcal{O}(N)$ harmonic vibrational frequencies + RRHO thermochemistry (all-electron & frozen-core), 1D PES bond scans, Natural Orbitals/NOONs, Mulliken/Löwdin charges, `.molden` export, and one-line presets (`mshqc.molecule("H2O")`, `mshqc.atom("O")`).
-
-> **Thesis & v1.0 Monolithic Archive:** The original monolithic C++20 implementation with legacy C++ `PetiteList` symmetry and HDF5 out-of-core streaming is permanently archived under git tag `v1.0.5-thesis-archive` (and branch `test`) for full reproducibility of thesis benchmarks.
 
 ---
 
@@ -42,7 +40,7 @@ pip install mshqc==2.1.0       # macOS ARM64
 
 Gaussian basis sets (`.gbs`) are bundled inside official PyPI wheels and maintained in [`syahrulhidayat/mshqc-basis`](https://github.com/syahrulhidayat/mshqc-basis). When building from source, clone `mshqc-basis` and point `MSHQC_BASIS_PATH` to its `data/basis` directory (or copy into `data/basis/`).
 
-### Option 2: Build from Source (~25–40 s, Zero-HDF5)
+### Option 2: Build from Source (~25–40 s)
 
 ```bash
 git clone https://github.com/syahrulhidayat/mshqc.git
@@ -128,10 +126,10 @@ See [`docs/QUICKSTART.md`](docs/QUICKSTART.md) for open-shell radicals (`UHF`/`R
 ## Testing & Benchmarks
 
 ```bash
-# Run full v2.0 verification suite (Stages 3–12, symmetry, backends, exact/DF/Cholesky parity)
+# Run full verification suite (symmetry, backends, exact/DF/Cholesky parity)
 pytest tests/ -v
 
-# Quick universal & Bab IV benchmark runners
+# Quick universal & reference benchmark runners
 python benchmarks/run_universal_v2.py --tier quick --basis cc-pVDZ --extended
 python benchmarks/run_bab4_v2.py --quick --skip-ram
 ```
@@ -143,7 +141,7 @@ python3 repro_cpc/run_cpc_test_run.py
 ```
 
 <!-- BENCHMARK_START -->
-### Verified Thin-Core CI Benchmarks (v2.0/v2.1) (`cc-pVTZ` / `cc-pVTZ-RI`, 4 Threads)
+### Verified Thin-Core CI Benchmarks (v2.1) (`cc-pVTZ` / `cc-pVTZ-RI`, 4 Threads)
 
 | System | ERI Mode | Method | Energy (Ha) | Wall Time (s) | Peak RSS (MB) | Net RAM (MB) |
 | :--- | :---: | :--- | :---: | :---: | :---: | :---: |

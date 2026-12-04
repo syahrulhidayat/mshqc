@@ -1,6 +1,6 @@
-# Troubleshooting Guide (`mshqc` v2.0)
+# Troubleshooting Guide (`mshqc` v2.1)
 
-This document covers build failures, linkage issues, basis-set discovery, backend configuration, and convergence tuning in the Pure Thin-Core C++20 (`MSHQC_NO_HDF5=1`) and Python orchestration layers (`libcint`, `TBLIS`, `MKL`/`OpenBLAS`, `nanobind`, optional `PyTorch`).
+This document covers build failures, linkage issues, basis-set discovery, backend configuration, and convergence tuning in the Pure Thin-Core C++20 and Python orchestration layers (`libcint`, `TBLIS`, `MKL`/`OpenBLAS`, `nanobind`, optional `PyTorch`).
 
 ---
 

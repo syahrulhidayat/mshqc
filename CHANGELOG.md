@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking Changes
 - **Pure Thin-Core C++20 Architecture (Zero-HDF5):** Refactored the C++20 core down to 9 irreducible kernel files (`src/core/`, `src/ints/`, `src/integrals/`, `src/kernels/`) and 2 `nanobind` binding files (`bindings.cc` = 161 LOC, 44 kernel symbols fully stubbed in `_mshqc.pyi`), removing HDF5 build/runtime dependencies (`MSHQC_NO_HDF5=1`).
-- **Legacy v1.0 Archive:** The original monolithic C++20 engine (`BaseSCF`, C++ `PetiteList`, HDF5 out-of-core streaming) is permanently preserved under tag `v1.0.5-thesis-archive` (and branch `test`) for full reproducibility of thesis benchmarks.
+- **Legacy v1.0 Archive:** The earlier monolithic C++20 prototype (`BaseSCF`, C++ `PetiteList`, out-of-core I/O) is archived under tag `v1.0.5-thesis-archive` (and branch `test`).
 - **Modular Python Orchestration API:** High-level workflows now route through `mshqc.run`, `MSHQCCalculator`, `MSHQCSession`, `mshqc.methods`, `mshqc.backends`, and `mshqc.kernels` instead of legacy `SCFConfig`/`MP2Config` wrappers.
 
 ### Added
@@ -37,4 +37,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Automated 3-OS Release & Zenodo Archiving:** Cross-platform `cibuildwheel` workflow for Linux (`x86_64`), macOS (`arm64`), and Windows (`x64`) with automated PyPI upload, GitHub Releases, `SHA256SUMS.txt`, and Zenodo DOI publication.
 
 ## [1.0.5] - 2026-11-15
-- Final monolithic C++20 release archived as `v1.0.5-thesis-archive` with 507-test Psi4 cross-validation benchmark and precompiled cross-platform PyPI wheels.
+- Final monolithic C++20 prototype release archived as `v1.0.5-thesis-archive` with 507-test Psi4 cross-validation benchmark and precompiled cross-platform PyPI wheels.

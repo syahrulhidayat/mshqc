@@ -1,6 +1,6 @@
-# Quickstart Guide: Using & Extending `mshqc` v2.0
+# Quickstart Guide: Using & Extending `mshqc` v2.1
 
-This guide covers all three tiers of `mshqc` v2.0 (Pure Thin-Core, Zero-HDF5):
+This guide covers all three tiers of `mshqc` v2.1 (Pure Thin-Core, In-Memory):
 1. **High-Level Pipeline API** (`mshqc.run`, `mshqc.molecule`, `mshqc.atom`, `MSHQCCalculator`, `MSHQCSession`, `Molecule.optimize_geometry` / `frequencies` / `scan_pes`)
 2. **Modular Python Methods & Backends** (`mshqc.methods`, `mshqc.backends`: `run_df_rhf/uhf/rohf`, `run_df_kappa_omp2_*`, `run_df_lt_sos_omp2_*`, Abelian symmetry, `.molden`, `.npz` checkpoints, `run_from_pyscf`, NumPy & PyTorch CUDA FP64 backends)
 3. **Irreducible C++20 HPC Kernels** (`mshqc.kernels`)
